@@ -33,4 +33,9 @@ export const DOMAIN_EVENTS = {
   // Shared by Lead and Opportunity comments (EntityComment) — mirrors
   // SALES_QUERY_MENTIONED for Sales Query comments.
   ENTITY_COMMENT_MENTIONED: 'EntityCommentMentioned',
+  // HRMS attendance
+  ATTENDANCE_PUNCH_OUT_REMINDER: 'AttendancePunchOutReminder',
+  ATTENDANCE_MISSED_PUNCH: 'AttendanceMissedPunch',
+  REGULARIZATION_REQUESTED: 'RegularizationRequested',
+  REGULARIZATION_DECIDED: 'RegularizationDecided',
 } as const;

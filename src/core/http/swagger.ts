@@ -16,5 +16,6 @@ export const swaggerSpec = swaggerJsdoc({
     },
     security: [{ bearerAuth: [] }],
   },
-  apis: ['./src/modules/**/routes.ts'],
+  // Every module file — routers that aren't named routes.ts (e.g. hrms/attendance/shifts.ts) carry docs too.
+  apis: ['./src/modules/**/*.ts'],
 });

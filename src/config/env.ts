@@ -20,6 +20,13 @@ const envSchema = z.object({
   HR_ENCRYPTION_KEY: z.string().min(32).optional(),
   // Timezone that defines an attendance "work date".
   HR_TIMEZONE: z.string().default('Asia/Kolkata'),
+  // Attendance: worst GPS accuracy (metres) accepted for a punch, how long
+  // punch selfies are kept, and how far back regularization is allowed.
+  ATTENDANCE_MAX_ACCURACY_M: z.coerce.number().int().positive().default(100),
+  ATTENDANCE_SELFIE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  ATTENDANCE_REGULARIZE_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
+  // Background jobs (attendance close-out, reminders, selfie purge). Never run in tests.
+  JOBS_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
 });
 
 const parsed = envSchema.safeParse(process.env);

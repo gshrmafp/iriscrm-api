@@ -40,6 +40,11 @@ model Region {
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
 
+  // HRMS attendance: branch-wide default shift and office geofences.
+  defaultShiftId String?
+  defaultShift   Shift?     @relation("RegionDefaultShift", fields: [defaultShiftId], references: [id])
+  geofences      Geofence[]
+
   users             User[]
   customers         Customer[]
   leads             Lead[]
@@ -847,6 +852,11 @@ enum NotificationType {
   // Shared by Lead and Opportunity comments (EntityComment) — see
   // CommentEntityType. Mirrors QUERY_MENTIONED for Sales Query comments.
   ENTITY_MENTIONED
+  // HRMS attendance
+  ATTENDANCE_PUNCH_OUT_REMINDER
+  ATTENDANCE_MISSED_PUNCH
+  REGULARIZATION_REQUESTED
+  REGULARIZATION_DECIDED
 }
 
 model Notification {
@@ -1006,6 +1016,17 @@ model Employee {
   documents       HrDocument[]
   onboardingTasks OnboardingTask[]
 
+  // Attendance. punchAnywhere = field staff allowed to punch outside every
+  // geofence (location + selfie still recorded); tracked=false excludes the
+  // person from automatic ABSENT marking (e.g. directors, consultants).
+  attendancePunchAnywhere Boolean                 @default(false)
+  attendanceTracked       Boolean                 @default(true)
+  geofenceAssignments     EmployeeGeofence[]
+  shiftAssignments        ShiftAssignment[]
+  attendancePunches       AttendancePunch[]
+  attendanceDays          AttendanceDay[]
+  regularizationRequests  RegularizationRequest[]
+
   @@index([departmentId])
   @@index([designationId])
   @@index([lifecycleStatus])
@@ -1124,4 +1145,200 @@ model OnboardingTask {
 
   @@index([employeeId])
   @@map("onboarding_tasks")
+}
+
+// ── HRMS: attendance ─────────────────────────────────────────────────────────
+
+enum PunchType {
+  IN
+  OUT
+}
+
+enum PunchSource {
+  MOBILE
+  WEB
+  SYSTEM // auto checkout by the close-out job
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  HALF_DAY
+  ABSENT
+  WEEKLY_OFF
+  MISSED_PUNCH
+  REGULARIZED
+  ON_LEAVE // reserved for the Leave milestone
+  HOLIDAY // reserved for the Leave milestone
+}
+
+enum RegularizationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+// An office location employees must be inside to punch. Never hard-deleted —
+// punches reference it — deactivate instead.
+model Geofence {
+  id          String   @id @default(cuid())
+  regionId    String
+  region      Region   @relation(fields: [regionId], references: [id])
+  name        String
+  address     String?
+  latitude    Decimal  @db.Decimal(10, 7)
+  longitude   Decimal  @db.Decimal(10, 7)
+  radiusM     Int
+  active      Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employees EmployeeGeofence[]
+  punches   AttendancePunch[]
+
+  @@index([regionId, active])
+  @@map("geofences")
+}
+
+// Specific geofence allowance. If an employee has any rows here only these
+// fences count; otherwise every active fence in their branch does.
+model EmployeeGeofence {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  geofenceId String
+  geofence   Geofence @relation(fields: [geofenceId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([employeeId, geofenceId])
+  @@map("employee_geofences")
+}
+
+// Times are minutes after local midnight in HR_TIMEZONE. endMinute <= startMinute
+// means the shift runs overnight. weeklyOffs: 0 = Sunday … 6 = Saturday.
+model Shift {
+  id                       String   @id @default(cuid())
+  name                     String   @unique
+  startMinute              Int
+  endMinute                Int
+  graceMinutes             Int      @default(15)
+  halfDayMinutes           Int      @default(240)
+  fullDayMinutes           Int      @default(480)
+  weeklyOffs               Int[]    @default([0])
+  autoCheckoutAfterMinutes Int      @default(240)
+  reminderBeforeEndMinutes Int      @default(0)
+  isOrgDefault             Boolean  @default(false)
+  active                   Boolean  @default(true)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  regionsDefault Region[]          @relation("RegionDefaultShift")
+  assignments    ShiftAssignment[]
+  days           AttendanceDay[]
+
+  @@map("shifts")
+}
+
+model ShiftAssignment {
+  id            String    @id @default(cuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shiftId       String
+  shift         Shift     @relation(fields: [shiftId], references: [id])
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime? @db.Date
+  createdById   String
+  createdAt     DateTime  @default(now())
+
+  @@index([employeeId, effectiveFrom])
+  @@map("shift_assignments")
+}
+
+// Raw punch event — append-only. punchedAt is always the server clock.
+model AttendancePunch {
+  id                String      @id @default(cuid())
+  employeeId        String
+  employee          Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type              PunchType
+  source            PunchSource
+  punchedAt         DateTime    @default(now())
+  clientTime        DateTime?
+  workDate          DateTime    @db.Date
+  latitude          Decimal?    @db.Decimal(10, 7)
+  longitude         Decimal?    @db.Decimal(10, 7)
+  accuracyM         Float?
+  nearestGeofenceId String?
+  nearestGeofence   Geofence?   @relation(fields: [nearestGeofenceId], references: [id])
+  distanceM         Int?
+  address           String? // reverse-geocoded after the punch (best effort)
+  withinGeofence    Boolean     @default(false)
+  bypassAnywhere    Boolean     @default(false)
+  isMocked          Boolean     @default(false)
+  selfieStorageKey  String?
+  selfieSizeBytes   Int?
+  selfiePurgedAt    DateTime?
+  deviceId          String?
+  deviceModel       String?
+  platform          String?
+  appVersion        String?
+  ip                String?
+  userAgent         String?
+  idempotencyKey    String
+  createdAt         DateTime    @default(now())
+
+  @@unique([employeeId, idempotencyKey])
+  @@index([employeeId, workDate])
+  @@index([workDate])
+  @@index([createdAt])
+  @@map("attendance_punches")
+}
+
+// One computed row per employee per work date (rebuilt by recomputeDay).
+model AttendanceDay {
+  id               String           @id @default(cuid())
+  employeeId       String
+  employee         Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDate         DateTime         @db.Date
+  shiftId          String?
+  shift            Shift?           @relation(fields: [shiftId], references: [id])
+  shiftStartAt     DateTime?
+  shiftEndAt       DateTime?
+  firstInAt        DateTime?
+  lastOutAt        DateTime?
+  workedMinutes    Int              @default(0)
+  lateMinutes      Int              @default(0)
+  status           AttendanceStatus
+  hasOpenPunch     Boolean          @default(false)
+  autoClosed       Boolean          @default(false)
+  reminderSentAt   DateTime?
+  regularizationId String?
+  computedAt       DateTime         @default(now())
+
+  @@unique([employeeId, workDate])
+  @@index([workDate, status])
+  @@index([hasOpenPunch])
+  @@map("attendance_days")
+}
+
+model RegularizationRequest {
+  id             String               @id @default(cuid())
+  employeeId     String
+  employee       Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDate       DateTime             @db.Date
+  requestedInAt  DateTime
+  requestedOutAt DateTime
+  reason         String
+  status         RegularizationStatus @default(PENDING)
+  approverUserId String? // null = HR pool
+  decidedById    String?
+  decidedAt      DateTime?
+  decisionRemark String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([approverUserId, status])
+  @@index([employeeId, workDate])
+  @@map("regularization_requests")
 }

@@ -11,6 +11,7 @@ import { queryRepository } from "../../modules/sales/queries/repository";
 import { leadRepository } from "../../modules/sales/leads/repository";
 import { opportunityRepository } from "../../modules/sales/opportunities/repository";
 import { entityCommentRepository } from "../../modules/comments/repository";
+import { registerAttendanceNotifications } from "../../modules/hrms/attendance/notifications";
 
 let registered = false;
 
@@ -95,6 +96,8 @@ function excerpt(body: string, maxLength = 120): string {
 export function registerNotificationSubscribers() {
   if (registered) return;
   registered = true;
+
+  registerAttendanceNotifications();
 
   eventBus.on(
     DOMAIN_EVENTS.SALES_QUERY_CREATED,
