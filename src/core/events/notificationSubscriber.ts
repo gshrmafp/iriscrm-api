@@ -12,6 +12,7 @@ import { leadRepository } from "../../modules/sales/leads/repository";
 import { opportunityRepository } from "../../modules/sales/opportunities/repository";
 import { entityCommentRepository } from "../../modules/comments/repository";
 import { registerAttendanceNotifications } from "../../modules/hrms/attendance/notifications";
+import { registerLeaveNotifications } from '../../modules/hrms/leave/notifications';
 
 let registered = false;
 
@@ -98,6 +99,7 @@ export function registerNotificationSubscribers() {
   registered = true;
 
   registerAttendanceNotifications();
+  registerLeaveNotifications();
 
   eventBus.on(
     DOMAIN_EVENTS.SALES_QUERY_CREATED,

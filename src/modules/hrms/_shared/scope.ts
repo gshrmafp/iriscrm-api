@@ -59,3 +59,10 @@ export async function resolveHrManageScope(actor: AuthUser): Promise<HrScope | n
   if (CROSS_REGION_ROLES.includes(actor.role)) return { kind: 'all' };
   return { kind: 'region', regionId: actor.regionId };
 }
+
+// People belong to a department through their HR record (Employee.departmentId)
+// or through Organization → Departments membership, where most assignments
+// live (someone can be in several). Department filters must check both.
+export function inDepartment(departmentId: string): Prisma.EmployeeWhereInput {
+  return { OR: [{ departmentId }, { user: { departmentMemberships: { some: { departmentId } } } }] };
+}

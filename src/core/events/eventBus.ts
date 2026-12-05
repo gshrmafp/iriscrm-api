@@ -38,4 +38,10 @@ export const DOMAIN_EVENTS = {
   ATTENDANCE_MISSED_PUNCH: 'AttendanceMissedPunch',
   REGULARIZATION_REQUESTED: 'RegularizationRequested',
   REGULARIZATION_DECIDED: 'RegularizationDecided',
+  // HRMS leave
+  LEAVE_REQUESTED: 'LeaveRequested',
+  LEAVE_DECIDED: 'LeaveDecided',
+  LEAVE_CANCELLED: 'LeaveCancelled',
+  COMP_OFF_REQUESTED: 'CompOffRequested',
+  COMP_OFF_DECIDED: 'CompOffDecided',
 } as const;

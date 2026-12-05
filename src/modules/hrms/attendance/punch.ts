@@ -1,4 +1,4 @@
-import { Prisma, PunchSource, PunchType } from '@prisma/client';
+import { LeaveKind, LeaveRequestStatus, Prisma, PunchSource, PunchType } from '@prisma/client';
 import { prisma } from '../../../core/db/prisma';
 import { AuthUser } from '../../../core/middleware/types';
 import { BadRequestError, NotFoundError } from '../../../core/errors/AppError';
@@ -38,6 +38,15 @@ export interface PunchContext {
 export type AllowedFence = FenceLike & { address: string | null; regionId: string };
 
 // The employee record for the signed-in user, with what attendance needs.
+// True when an approved WFH / on-duty request covers the date.
+export async function hasApprovedRemoteDay(employeeId: string, date: Date) {
+  const row = await prisma.leaveRequest.findFirst({
+    where: { employeeId, status: LeaveRequestStatus.APPROVED, fromDate: { lte: date }, toDate: { gte: date }, leaveType: { kind: LeaveKind.ATTENDANCE } },
+    select: { id: true },
+  });
+  return !!row;
+}
+
 export async function loadMyEmployee(actor: AuthUser) {
   const employee = await prisma.employee.findUnique({
     where: { userId: actor.id },
@@ -157,7 +166,10 @@ export async function punch(actor: AuthUser, input: PunchInput, selfie: Express.
 
   const fences = await allowedFences(prisma, employee);
   const match = nearestFence({ latitude: input.latitude, longitude: input.longitude }, fences);
-  if (!employee.attendancePunchAnywhere) {
+  // An approved work-from-home / on-duty day lifts the geofence for that day.
+  const remoteToday = !employee.attendancePunchAnywhere && !match?.inside ? await hasApprovedRemoteDay(employee.id, localDateOf(new Date())) : false;
+  const anywhere = employee.attendancePunchAnywhere || remoteToday;
+  if (!anywhere) {
     if (!match) throw attendanceError(403, 'NO_GEOFENCE_CONFIGURED', 'No office location is set up for you yet. Ask HR to add your office geofence.');
     if (!match.inside) {
       throw attendanceError(403, 'OUTSIDE_GEOFENCE', `You are ${formatDistance(match.distanceM, true)} from ${match.fence.name}. Punching is allowed within ${formatDistance(match.fence.radiusM)}.`, {
@@ -218,7 +230,7 @@ export async function punch(actor: AuthUser, input: PunchInput, selfie: Express.
           nearestGeofenceId: match?.fence.id ?? null,
           distanceM: match ? Math.round(match.distanceM) : null,
           withinGeofence: !!match?.inside,
-          bypassAnywhere: employee.attendancePunchAnywhere && !match?.inside,
+          bypassAnywhere: anywhere && !match?.inside,
           isMocked: false,
           selfieStorageKey: stored.storageKey,
           selfieSizeBytes: stored.sizeBytes,

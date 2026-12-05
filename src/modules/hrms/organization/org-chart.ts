@@ -9,7 +9,7 @@ import { requirePermission } from '../../../core/middleware/requirePermission';
 import { validateQuery } from '../../../core/middleware/validate';
 import { UnauthorizedError } from '../../../core/errors/AppError';
 import { PERMISSIONS } from '../../../config/permissions';
-import { employeeWhereForScope, resolveHrScope } from '../_shared/scope';
+import { employeeWhereForScope, inDepartment, resolveHrScope } from '../_shared/scope';
 
 export const orgChartQuerySchema = z.object({
   regionId: z.string().optional(),
@@ -18,11 +18,37 @@ export const orgChartQuerySchema = z.object({
 
 export const orgChartRouter = Router();
 
+const MAX_CHAIN_DEPTH = 20;
+
+// The caller's managers, nearest first. Stops at the top, at an inactive or
+// exited manager, or on a reporting loop.
+async function managementChain(userId: string): Promise<string[]> {
+  const chain: string[] = [];
+  const seen = new Set([userId]);
+  let current = await prisma.user.findUnique({ where: { id: userId }, select: { reportingToId: true } });
+  while (current?.reportingToId && !seen.has(current.reportingToId) && chain.length < MAX_CHAIN_DEPTH) {
+    const manager = await prisma.user.findUnique({
+      where: { id: current.reportingToId },
+      select: { id: true, status: true, reportingToId: true, employee: { select: { lifecycleStatus: true } } },
+    });
+    if (!manager || manager.status !== UserStatus.ACTIVE || manager.employee?.lifecycleStatus === EmployeeLifecycleStatus.EXITED) break;
+    chain.push(manager.id);
+    seen.add(manager.id);
+    current = manager;
+  }
+  return chain;
+}
+
 /**
  * @openapi
  * /hrms/org-chart:
  *   get:
  *     summary: Reporting structure as a flat node list (build the tree from reportingToId). Scoped like the directory; exited and inactive people are left out. A node whose manager is outside the result is a root.
+ *     description: >-
+ *       Without filters the caller's own management chain (manager, their manager, … up to the top) is always
+ *       included so everyone can see who they report to. Chain people outside the caller's directory scope come
+ *       back with `context: true` (name, designation, department and region only — their profile stays private).
+ *       The caller's own node has `isSelf: true`.
  *     tags: [HRMS Organization]
  *     security: [{ bearerAuth: [] }]
  *     parameters:
@@ -45,7 +71,7 @@ orgChartRouter.get(
         employeeWhereForScope(scope),
         { lifecycleStatus: { not: EmployeeLifecycleStatus.EXITED } },
         { user: { status: UserStatus.ACTIVE, ...(regionId ? { regionId } : {}) } },
-        departmentId ? { departmentId } : {},
+        departmentId ? inDepartment(departmentId) : {},
       ],
     };
     const rows = await prisma.employee.findMany({
@@ -60,19 +86,61 @@ orgChartRouter.get(
       },
       orderBy: { user: { name: 'asc' } },
     });
-    ok(
-      res,
-      rows.map((r) => ({
-        employeeId: r.id,
-        userId: r.userId,
-        name: r.user.name,
-        role: r.user.role,
-        reportingToId: r.user.reportingToId,
-        lifecycleStatus: r.lifecycleStatus,
-        designation: r.designation,
-        department: r.department,
-        region: r.user.region,
-      })),
-    );
+    const actorId = req.user.id;
+    const nodes = rows.map((r) => ({
+      employeeId: r.id as string | null,
+      userId: r.userId,
+      name: r.user.name,
+      role: r.user.role,
+      reportingToId: r.user.reportingToId,
+      lifecycleStatus: r.lifecycleStatus,
+      designation: r.designation,
+      department: r.department,
+      region: r.user.region,
+      isSelf: r.userId === actorId,
+      context: false,
+    }));
+
+    // Add the managers above the caller that their scope doesn't already cover.
+    if (!regionId && !departmentId) {
+      const present = new Set(nodes.map((n) => n.userId));
+      const missing = (await managementChain(actorId)).filter((id) => !present.has(id));
+      if (missing.length) {
+        const managers = await prisma.user.findMany({
+          where: { id: { in: missing } },
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            reportingToId: true,
+            region: { select: { id: true, name: true } },
+            employee: {
+              select: {
+                id: true,
+                lifecycleStatus: true,
+                designation: { select: { id: true, name: true } },
+                department: { select: { id: true, name: true } },
+              },
+            },
+          },
+        });
+        for (const m of managers) {
+          nodes.push({
+            employeeId: m.employee?.id ?? null,
+            userId: m.id,
+            name: m.name,
+            role: m.role,
+            reportingToId: m.reportingToId,
+            lifecycleStatus: m.employee?.lifecycleStatus ?? EmployeeLifecycleStatus.CONFIRMED,
+            designation: m.employee?.designation ?? null,
+            department: m.employee?.department ?? null,
+            region: m.region,
+            isSelf: false,
+            context: true,
+          });
+        }
+      }
+    }
+    ok(res, nodes);
   }),
 );

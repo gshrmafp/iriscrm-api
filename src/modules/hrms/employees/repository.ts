@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../core/db/prisma';
 import { ListEmployeesQuery } from './dto';
+import { inDepartment } from '../_shared/scope';
 
 // Shape returned for directory rows and profile headers. Never includes
 // statutory data — that is fetched separately behind its own checks.
@@ -28,7 +29,7 @@ export const employeeRepository = {
     const { page, pageSize, sortBy, sortOrder, search, departmentId, designationId, regionId, lifecycleStatus, employmentType, includeExited } = filters;
 
     const and: Prisma.EmployeeWhereInput[] = [scopeWhere];
-    if (departmentId) and.push({ departmentId });
+    if (departmentId) and.push(inDepartment(departmentId));
     if (designationId) and.push({ designationId });
     if (regionId) and.push({ user: { regionId } });
     if (lifecycleStatus) and.push({ lifecycleStatus });

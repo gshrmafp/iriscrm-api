@@ -44,6 +44,7 @@ model Region {
   defaultShiftId String?
   defaultShift   Shift?     @relation("RegionDefaultShift", fields: [defaultShiftId], references: [id])
   geofences      Geofence[]
+  holidays       Holiday[]
 
   users             User[]
   customers         Customer[]
@@ -857,6 +858,12 @@ enum NotificationType {
   ATTENDANCE_MISSED_PUNCH
   REGULARIZATION_REQUESTED
   REGULARIZATION_DECIDED
+  LEAVE_REQUESTED
+  LEAVE_DECIDED
+  LEAVE_CANCELLED
+  COMP_OFF_REQUESTED
+  COMP_OFF_DECIDED
+  LEAVE_APPROVAL_REMINDER
 }
 
 model Notification {
@@ -1026,6 +1033,9 @@ model Employee {
   attendancePunches       AttendancePunch[]
   attendanceDays          AttendanceDay[]
   regularizationRequests  RegularizationRequest[]
+  leaveRequests           LeaveRequest[]
+  leaveLedger             LeaveLedgerEntry[]
+  compOffClaims           CompOffClaim[]
 
   @@index([departmentId])
   @@index([designationId])
@@ -1168,8 +1178,10 @@ enum AttendanceStatus {
   WEEKLY_OFF
   MISSED_PUNCH
   REGULARIZED
-  ON_LEAVE // reserved for the Leave milestone
-  HOLIDAY // reserved for the Leave milestone
+  ON_LEAVE
+  HOLIDAY
+  WFH // approved work-from-home (counts as present)
+  ON_DUTY // approved on-duty / client visit (counts as present)
 }
 
 enum RegularizationStatus {
@@ -1314,6 +1326,8 @@ model AttendanceDay {
   autoClosed       Boolean          @default(false)
   reminderSentAt   DateTime?
   regularizationId String?
+  leaveRequestId   String?
+  holidayId        String?
   computedAt       DateTime         @default(now())
 
   @@unique([employeeId, workDate])
@@ -1341,4 +1355,174 @@ model RegularizationRequest {
   @@index([approverUserId, status])
   @@index([employeeId, workDate])
   @@map("regularization_requests")
+}
+
+// ── HRMS leave ──────────────────────────────────────────────────────────────
+
+enum LeaveKind {
+  PAID // balance-based, accrued (CL, SL, EL)
+  UNPAID // loss of pay — no balance
+  COMP_OFF // balance comes from approved comp-off claims, credits expire
+  PER_EVENT // fixed days per request, no balance (maternity, paternity)
+  ATTENDANCE // not leave: the day counts as present (WFH, on duty)
+}
+
+enum LeaveSession {
+  FULL
+  FIRST_HALF
+  SECOND_HALF
+}
+
+enum LeaveRequestStatus {
+  PENDING_MANAGER
+  PENDING_HR
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum LeaveLedgerKind {
+  ACCRUAL
+  CARRY_FORWARD
+  LAPSE
+  LEAVE_DEBIT
+  LEAVE_REVERSAL
+  ADJUSTMENT
+  COMP_OFF_CREDIT
+  COMP_OFF_EXPIRY
+}
+
+// A leave policy. Seeded with the defaults; HR edits them in Leave settings.
+model LeaveType {
+  id                  String    @id @default(cuid())
+  code                String    @unique // CL, SL, EL, LOP, CO, ML, PL, WFH, OD
+  name                String
+  description         String?
+  color               String    @default("#6366F1")
+  kind                LeaveKind
+  accrualPerMonth     Decimal?  @db.Decimal(5, 2)
+  perRequestDays      Decimal?  @db.Decimal(6, 2) // PER_EVENT entitlement
+  maxCarryForward     Decimal?  @db.Decimal(6, 2) // null = carry everything, 0 = lapse all
+  maxBalance          Decimal?  @db.Decimal(6, 2)
+  monthlyCap          Decimal?  @db.Decimal(5, 2) // optional cap per calendar month (e.g. WFH)
+  allowHalfDay        Boolean   @default(true)
+  allowNegative       Boolean   @default(false)
+  noticeDays          Int       @default(0)
+  maxBackdatedDays    Int       @default(7)
+  maxConsecutiveDays  Int?
+  attachmentAfterDays Decimal?  @db.Decimal(5, 2) // attachment required when days exceed this
+  gender              Gender?
+  minServiceDays      Int?
+  allowedInProbation  Boolean   @default(true)
+  countNonWorkingDays Boolean   @default(false) // sandwich rule
+  requiresHrApproval  Boolean   @default(true)
+  compOffExpiryDays   Int?
+  active              Boolean   @default(true)
+  sortOrder           Int       @default(0)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  requests LeaveRequest[]
+  ledger   LeaveLedgerEntry[]
+
+  @@map("leave_types")
+}
+
+// Every balance movement. A balance is the sum of its entries; `period` makes
+// automatic credits idempotent (e.g. "2027-03" for March accrual).
+model LeaveLedgerEntry {
+  id          String          @id @default(cuid())
+  employeeId  String
+  employee    Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId String
+  leaveType   LeaveType       @relation(fields: [leaveTypeId], references: [id])
+  year        Int
+  kind        LeaveLedgerKind
+  days        Decimal         @db.Decimal(6, 2)
+  period      String
+  refId       String?
+  note        String?
+  expiresOn   DateTime?       @db.Date // comp-off credits
+  createdById String?
+  createdAt   DateTime        @default(now())
+
+  @@unique([employeeId, leaveTypeId, kind, period])
+  @@index([employeeId, year])
+  @@map("leave_ledger_entries")
+}
+
+model LeaveRequest {
+  id                 String             @id @default(cuid())
+  employeeId         String
+  employee           Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId        String
+  leaveType          LeaveType          @relation(fields: [leaveTypeId], references: [id])
+  fromDate           DateTime           @db.Date
+  toDate             DateTime           @db.Date
+  fromSession        LeaveSession       @default(FULL)
+  toSession          LeaveSession       @default(FULL)
+  days               Decimal            @db.Decimal(6, 2)
+  dayBreakdown       Json // [{ date, weight }] — the days that count
+  reason             String
+  attachmentKey      String?
+  attachmentName     String?
+  attachmentMime     String?
+  status             LeaveRequestStatus @default(PENDING_MANAGER)
+  managerApproverId  String? // null = goes straight to HR
+  managerDecidedById String?
+  managerDecidedAt   DateTime?
+  managerRemark      String?
+  hrDecidedById      String?
+  hrDecidedAt        DateTime?
+  hrRemark           String?
+  cancelledById      String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([employeeId, fromDate])
+  @@index([status])
+  @@index([managerApproverId, status])
+  @@map("leave_requests")
+}
+
+// "I worked on my weekly off / a holiday" — approved claims credit comp-off.
+model CompOffClaim {
+  id                 String             @id @default(cuid())
+  employeeId         String
+  employee           Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDate           DateTime           @db.Date
+  days               Decimal            @db.Decimal(3, 1)
+  reason             String
+  status             LeaveRequestStatus @default(PENDING_MANAGER)
+  managerApproverId  String?
+  managerDecidedById String?
+  managerDecidedAt   DateTime?
+  managerRemark      String?
+  hrDecidedById      String?
+  hrDecidedAt        DateTime?
+  hrRemark           String?
+  cancelledAt        DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([employeeId, workDate])
+  @@index([managerApproverId, status])
+  @@map("comp_off_claims")
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  name      String
+  date      DateTime @db.Date
+  year      Int
+  regionId  String? // null = every region
+  region    Region?  @relation(fields: [regionId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([date, regionId])
+  @@index([year])
+  @@map("holidays")
 }

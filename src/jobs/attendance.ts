@@ -4,7 +4,7 @@ import { storage } from '../core/storage';
 import { env } from '../config/env';
 import { eventBus, DOMAIN_EVENTS } from '../core/events/eventBus';
 import { addDays, isoDate, localDateTimeToUtc, todayInHrTimezone } from '../modules/hrms/_shared/time';
-import { computeDay } from '../modules/hrms/attendance/compute';
+import { computeDay, leaveAndHolidayFor } from '../modules/hrms/attendance/compute';
 import { formatMinute, resolveShift } from '../modules/hrms/attendance/common';
 import { systemCloseOpenPunch } from '../modules/hrms/attendance/punch';
 import type { MissedPunchPayload, PunchOutReminderPayload } from '../modules/hrms/attendance/notifications';
@@ -82,7 +82,7 @@ export async function finalizeDays(now: Date = new Date(), lookbackDays = 3, sco
     for (const e of employees) {
       if (existing.has(e.id) || (e.joiningDate && e.joiningDate > workDate)) continue;
       const shift = await resolveShift(prisma, e.id, e.user.regionId, workDate);
-      const computed = computeDay({ workDate, shift, punches: [] });
+      const computed = computeDay({ workDate, shift, punches: [], ...(await leaveAndHolidayFor(prisma, e.id, e.user.regionId, workDate)) });
       const result = await prisma.attendanceDay.createMany({ data: [{ employeeId: e.id, workDate, ...computed }], skipDuplicates: true });
       created += result.count;
     }

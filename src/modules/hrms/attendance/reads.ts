@@ -1,4 +1,5 @@
 import { AttendanceStatus, EmployeeLifecycleStatus, Prisma, PunchType, Shift, UserStatus } from '@prisma/client';
+import { leaveAndHolidayFor } from './compute';
 import { prisma } from '../../../core/db/prisma';
 import { AuthUser } from '../../../core/middleware/types';
 import { ForbiddenError, NotFoundError } from '../../../core/errors/AppError';
@@ -47,14 +48,23 @@ export async function myToday(actor: AuthUser) {
   const latest = await prisma.attendancePunch.findFirst({ where: { employeeId: employee.id }, orderBy: { punchedAt: 'desc' } });
   const open = latest?.type === PunchType.IN ? latest : null;
   const workDate = open ? open.workDate : await workDateForIn(prisma, employee.id, employee.user.regionId, now);
-  const [shift, day, punches, fences] = await Promise.all([
+  const [shift, day, punches, fences, context] = await Promise.all([
     resolveShift(prisma, employee.id, employee.user.regionId, workDate),
     prisma.attendanceDay.findUnique({ where: { employeeId_workDate: { employeeId: employee.id, workDate } } }),
     prisma.attendancePunch.findMany({ where: { employeeId: employee.id, workDate }, orderBy: { punchedAt: 'asc' }, include: { nearestGeofence: { select: { name: true } } } }),
     allowedFences(prisma, employee),
+    leaveAndHolidayFor(prisma, employee.id, employee.user.regionId, workDate),
   ]);
+  // Today's approved leave / holiday, so the clock card can say "On leave today".
+  const leaveRow = context.leave
+    ? await prisma.leaveRequest.findUnique({ where: { id: context.leave.id }, select: { id: true, leaveType: { select: { code: true, name: true, color: true } } } })
+    : null;
+  const holidayRow = context.holiday ? await prisma.holiday.findUnique({ where: { id: context.holiday.id }, select: { id: true, name: true } }) : null;
+  const remoteToday = context.leave ? context.leave.kind !== 'LEAVE' : false;
   return {
-    employee: { id: employee.id, userId: employee.userId, name: employee.user.name, punchAnywhere: employee.attendancePunchAnywhere },
+    employee: { id: employee.id, userId: employee.userId, name: employee.user.name, punchAnywhere: employee.attendancePunchAnywhere || remoteToday },
+    leaveToday: leaveRow && context.leave ? { requestId: leaveRow.id, ...leaveRow.leaveType, weight: context.leave.weight, kind: context.leave.kind } : null,
+    holidayToday: holidayRow,
     serverTime: now,
     workDate,
     shift: shiftSummary(shift, workDate),

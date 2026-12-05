@@ -227,4 +227,53 @@ describe('HRMS employees', () => {
       expect(employee).not.toBeNull();
     });
   });
+
+  describe('org chart', () => {
+    type Node = { userId: string; reportingToId: string | null; isSelf: boolean; context: boolean };
+    const chart = async (who: string, query = '') => {
+      const res = await get(who, `/hrms/org-chart${query}`);
+      expect(res.status).toBe(200);
+      return res.body.data as Node[];
+    };
+
+    it('shows a plain employee their manager above them, marked as context', async () => {
+      const nodes = await chart('exec');
+      const me = nodes.find((n) => n.userId === ids.exec)!;
+      const boss = nodes.find((n) => n.userId === ids.manager)!;
+      expect(me).toMatchObject({ isSelf: true, context: false, reportingToId: ids.manager });
+      expect(boss).toMatchObject({ isSelf: false, context: true });
+      // Peers and other branches stay hidden.
+      expect(nodes.map((n) => n.userId).sort()).toEqual([ids.exec, ids.manager].sort());
+    });
+
+    it('adds nothing for someone with no manager, and nothing a scope already covers', async () => {
+      const { user } = await createTestUser(Role.SALES_EXECUTIVE, regionA, 'hr-loner');
+      ids.loner = user.id;
+      tokens.loner = await login(user.email);
+      expect((await chart('loner')).map((n) => n.userId)).toEqual([ids.loner]);
+      const managerView = await chart('manager');
+      expect(managerView.every((n) => !n.context)).toBe(true);
+      expect(managerView.find((n) => n.userId === ids.manager)?.isSelf).toBe(true);
+    });
+
+    it('leaves the chain out when filtering by department', async () => {
+      const department = await prisma.department.create({ data: { code: `OC${Date.now().toString(36)}`.toUpperCase(), name: 'Org chart test' } });
+      try {
+        const nodes = await chart('exec', `?departmentId=${department.id}`);
+        expect(nodes.some((n) => n.context)).toBe(false);
+      } finally {
+        await prisma.department.delete({ where: { id: department.id } });
+      }
+    });
+
+    it('stops the chain at an inactive manager', async () => {
+      await prisma.user.update({ where: { id: ids.manager }, data: { status: 'INACTIVE' } });
+      try {
+        const nodes = await chart('exec');
+        expect(nodes.map((n) => n.userId)).toEqual([ids.exec]);
+      } finally {
+        await prisma.user.update({ where: { id: ids.manager }, data: { status: 'ACTIVE' } });
+      }
+    });
+  });
 });
