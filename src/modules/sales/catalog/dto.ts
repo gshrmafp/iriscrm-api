@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PriceRuleType } from '@prisma/client';
+import { queryBool } from '../../../core/validation/queryBool';
 
 export const createCatalogItemSchema = z.object({
   code: z.string().min(1),
@@ -21,7 +22,7 @@ export type UpdateCatalogItemInput = z.infer<typeof updateCatalogItemSchema>;
 export const listCatalogItemsQuerySchema = z.object({
   category: z.string().optional(),
   taxClass: z.string().optional(),
-  active: z.coerce.boolean().optional(),
+  active: queryBool().optional(),
   search: z.string().optional(), // matches code / name
   page: z.coerce.number().int().positive().optional().default(1),
   // Higher ceiling than other list endpoints: the catalog is a small, fixed

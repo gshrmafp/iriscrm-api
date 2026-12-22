@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EmployeeLifecycleStatus, EmploymentType, Gender, HrDocumentCategory } from '@prisma/client';
+import { queryBool } from '../../../core/validation/queryBool';
 
 const MOBILE_REGEX = /^(?:\+?91[-\s]?|0)?[6-9]\d{9}$/;
 const optionalDate = z.coerce.date().nullable().optional();
@@ -12,7 +13,7 @@ export const listEmployeesQuerySchema = z.object({
   regionId: z.string().optional(),
   lifecycleStatus: z.nativeEnum(EmployeeLifecycleStatus).optional(),
   employmentType: z.nativeEnum(EmploymentType).optional(),
-  includeExited: z.coerce.boolean().optional().default(false),
+  includeExited: queryBool().optional().default(false),
   page: z.coerce.number().int().positive().optional().default(1),
   pageSize: z.coerce.number().int().positive().max(200).optional().default(25),
   sortBy: z.enum(['name', 'joiningDate', 'createdAt']).optional().default('name'),

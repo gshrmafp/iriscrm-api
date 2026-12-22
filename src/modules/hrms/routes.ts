@@ -9,6 +9,7 @@ import { geofenceRouter } from './attendance/geofences';
 import { shiftRouter } from './attendance/shifts';
 import { regularizationRouter } from './attendance/regularizations';
 import { leaveRouter } from './leave/routes';
+import { peopleRouter } from './people/routes';
 
 // Every HRMS route lives under /api/v1/hrms/*.
 export const hrmsRouter = Router();
@@ -22,3 +23,4 @@ hrmsRouter.use(geofenceRouter);
 hrmsRouter.use(shiftRouter);
 hrmsRouter.use(regularizationRouter);
 hrmsRouter.use(leaveRouter);
+hrmsRouter.use(peopleRouter);

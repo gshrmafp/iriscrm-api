@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MeetingType, QueryPriority, SalesQueryStatus, FollowUpStatus } from '@prisma/client';
 import { REMARK_REQUIRED_STATUSES } from './pipeline';
+import { queryBool } from '../../../core/validation/queryBool';
 
 // ---------- Sales Query CRUD ----------
 
@@ -176,7 +177,7 @@ export const listFollowUpsQuerySchema = z.object({
   assignedToId: z.string().optional(),
   fromDate: z.coerce.date().optional(),
   toDate: z.coerce.date().optional(),
-  includeOverdue: z.coerce.boolean().optional().default(false),
+  includeOverdue: queryBool().optional().default(false),
 });
 export type ListFollowUpsQuery = z.infer<typeof listFollowUpsQuerySchema>;
 

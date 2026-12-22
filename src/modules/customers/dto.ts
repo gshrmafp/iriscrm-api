@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { queryBool } from '../../core/validation/queryBool';
 
 const contactSchema = z.object({
   name: z.string().min(1),
@@ -25,7 +26,7 @@ export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
 
 export const listCustomersQuerySchema = z.object({
   search: z.string().optional(), // matches name
-  active: z.coerce.boolean().optional(),
+  active: queryBool().optional(),
   page: z.coerce.number().int().positive().optional().default(1),
   pageSize: z.coerce.number().int().positive().max(200).optional().default(50),
   sortBy: z.enum(['createdAt', 'updatedAt', 'name']).optional().default('createdAt'),
