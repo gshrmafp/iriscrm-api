@@ -54,6 +54,9 @@ export const PERMISSIONS = {
 
   PICKLIST_MANAGE: "picklist.manage",
 
+  // Company branding: theme colours + logo (Admin > Branding & Theme).
+  SETTINGS_BRANDING_MANAGE: "settings.branding.manage",
+
   // HRMS. Record visibility is narrowed further by hrScope() — e.g. every role
   // has hr.employee.view, but a plain employee only ever sees their own record.
   HR_DASHBOARD_VIEW: "hr.dashboard.view",

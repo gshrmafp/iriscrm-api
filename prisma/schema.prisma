@@ -1526,3 +1526,22 @@ model Holiday {
   @@index([year])
   @@map("holidays")
 }
+
+// ─── Branding (admin-controlled theme) ────────────────────────────────────────
+// Singleton row (id = "default"). Holds the three brand colours the admin picks;
+// every shade (hover, tints, dark mode) is derived at read time in
+// src/modules/branding/palette.ts. Status colours are never themeable.
+model BrandingSettings {
+  id             String   @id @default("default")
+  preset         String? // e.g. "indigo-navy"; null = custom colours
+  primaryColor   String   @default("#3B4ECC")
+  accentColor    String   @default("#0E9384")
+  sidebarColor   String   @default("#111C40")
+  logoStorageKey String?
+  logoMimeType   String?
+  version        Int      @default(1) // bumped on every change → client cache-busting
+  updatedById    String?
+  updatedAt      DateTime @updatedAt
+
+  @@map("branding_settings")
+}
