@@ -3,6 +3,14 @@ import { prisma } from '../../core/db/prisma';
 import { CreateUserInput, ListUsersQuery, UpdateUserInput } from './dto';
 
 export const identityRepository = {
+  /** Role-default permission keys as stored in RolePermission (all roles, or one). */
+  listRolePermissions(role?: Role) {
+    return prisma.rolePermission.findMany({
+      where: role ? { role } : undefined,
+      select: { role: true, permissionKey: true },
+    });
+  },
+
   findUserByEmail(email: string) {
     return prisma.user.findUnique({ where: { email } });
   },

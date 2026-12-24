@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { ok } from '../../core/http/response';
-import { UnauthorizedError } from '../../core/errors/AppError';
+import { ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
 import { getEffectivePermissions } from '../../core/rbac/effectivePermissions';
 import { identityService } from './service';
 import { ListUsersQuery } from './dto';
@@ -72,6 +72,12 @@ export const identityController = {
     if (!req.user) throw new UnauthorizedError();
     const users = await identityService.listUserDirectory(req.user);
     ok(res, users);
+  },
+
+  async getPermissionMatrix(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    if (req.user.role !== 'SUPER_ADMIN') throw new ForbiddenError('Only Super Admin can view the permission matrix');
+    ok(res, await identityService.getPermissionMatrix());
   },
 
   async getEffectivePermissions(req: Request, res: Response) {

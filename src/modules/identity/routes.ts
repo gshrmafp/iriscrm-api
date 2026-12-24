@@ -299,6 +299,24 @@ identityRouter.get(
 
 /**
  * @openapi
+ * /permissions/matrix:
+ *   get:
+ *     summary: Every permission key with the roles that hold it by default (Super Admin only, read-only)
+ *     tags: [Identity]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ *       403: { description: Not a Super Admin }
+ */
+identityRouter.get(
+  '/permissions/matrix',
+  requireAuth,
+  requirePermission(PERMISSIONS.IDENTITY_PERMISSION_OVERRIDE_MANAGE),
+  asyncHandler(identityController.getPermissionMatrix),
+);
+
+/**
+ * @openapi
  * /users/{id}/permissions:
  *   get:
  *     summary: Effective permissions for a user (role defaults + overrides applied)

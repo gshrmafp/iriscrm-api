@@ -6,7 +6,7 @@ import { UnauthorizedError, ConflictError, NotFoundError, ForbiddenError } from 
 import { getEffectivePermissions } from '../../core/rbac/effectivePermissions';
 import { AuthUser } from '../../core/middleware/types';
 import { generateId } from '../../core/utils/idGenerator';
-import { ROLE_DEFAULT_PERMISSIONS, CROSS_REGION_ROLES } from '../../config/permissions';
+import { ROLE_DEFAULT_PERMISSIONS, CROSS_REGION_ROLES, PERMISSIONS } from '../../config/permissions';
 import { identityRepository } from './repository';
 import {
   ChangePasswordInput,
@@ -21,6 +21,20 @@ import {
   UpdateUserInput,
   UpdateUserStatusInput,
 } from './dto';
+
+/**
+ * Role defaults per role, read the same way getEffectivePermissions() does:
+ * RolePermission rows from the DB, or the in-code defaults for a role with no rows.
+ */
+async function roleDefaultsByRole(): Promise<Record<Role, string[]>> {
+  const rows = await identityRepository.listRolePermissions();
+  const out = {} as Record<Role, string[]>;
+  for (const role of Object.values(Role)) {
+    const stored = rows.filter((r) => r.role === role).map((r) => r.permissionKey);
+    out[role] = stored.length ? stored : [...(ROLE_DEFAULT_PERMISSIONS[role] ?? [])];
+  }
+  return out;
+}
 
 function signAccessToken(user: { id: string; role: Role; regionId: string }) {
   const options: jwt.SignOptions = { expiresIn: env.JWT_ACCESS_TTL as jwt.SignOptions['expiresIn'] };
@@ -149,8 +163,25 @@ export const identityService = {
     if (!user) throw new NotFoundError('User not found');
     const effective = await getEffectivePermissions(user.id, user.role);
     const overrides = await identityRepository.listOverridesForUser(user.id);
-    const roleDefaults = ROLE_DEFAULT_PERMISSIONS[user.role] || [];
+    // Same source as the effective set (DB first, code fallback), so "back to role
+    // default" decisions on the client always match what the server computes.
+    const roleDefaults = (await roleDefaultsByRole())[user.role];
     return { role: user.role, roleDefaults, effectivePermissions: [...effective], overrides };
+  },
+
+  // Read-only reference for Super Admin: every permission key and which roles
+  // hold it by default.
+  async getPermissionMatrix() {
+    const byRole = await roleDefaultsByRole();
+    const roles = Object.values(Role);
+    const known = new Set<string>(Object.values(PERMISSIONS));
+    // Include any key stored for a role that the code no longer declares, so drift is visible.
+    for (const keys of Object.values(byRole)) for (const k of keys) known.add(k);
+    const keys = [...known].sort().map((key) => ({
+      key,
+      roles: roles.filter((role) => byRole[role].includes(key)),
+    }));
+    return { roles, keys };
   },
 
   // Feature-level permission override: admin grants or revokes ONE permission for
