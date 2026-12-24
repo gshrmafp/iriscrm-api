@@ -269,6 +269,18 @@ leadRouter.get(
  *         name: ownerId
  *         schema: { type: string }
  *       - in: query
+ *         name: completed
+ *         description: true = only completed follow-ups (newest completion first); false = only open ones
+ *         schema: { type: boolean }
+ *       - in: query
+ *         name: dueFrom
+ *         description: Inclusive start of the due window (ISO instant). Follow-ups with no next-action date are matched on when they were logged.
+ *         schema: { type: string, format: date-time }
+ *       - in: query
+ *         name: dueTo
+ *         description: Exclusive end of the due window (ISO instant)
+ *         schema: { type: string, format: date-time }
+ *       - in: query
  *         name: page
  *         schema: { type: integer, default: 1 }
  *       - in: query

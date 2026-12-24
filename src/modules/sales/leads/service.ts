@@ -55,7 +55,15 @@ async function advanceOpportunityStage(
   await opportunityRepository.transitionStage(opportunity.id, opportunity.stage, target, actorId);
 }
 
+// Who may *see* every lead in their region. Auditors are read-only reviewers
+// of the region (same as the sales-query module), so they see region-wide.
 function canViewAllLeadsInRegion(role: string) {
+  return canActOnAllLeadsInRegion(role) || role === 'AUDITOR';
+}
+
+// Who may *change* (log follow-ups/meetings, advance steps) any lead in their
+// region, not just their own. Deliberately excludes AUDITOR.
+function canActOnAllLeadsInRegion(role: string) {
   return role === 'SUPER_ADMIN' || role === 'REGIONAL_ADMIN' || role === 'SALES_MANAGER';
 }
 
@@ -67,11 +75,12 @@ function buildLeadScopeWhere(actor: AuthUser) {
       : { regionId: actor.regionId, ownerId: actor.id };
 }
 
-async function loadOwnedOrThrow(id: string, actor: AuthUser) {
+async function loadOwnedOrThrow(id: string, actor: AuthUser, mode: 'view' | 'act' = 'act') {
   const lead = await leadRepository.findById(id);
   if (!lead) throw new NotFoundError('Lead not found');
   assertSameRegionOrElevated(actor, lead.regionId);
-  if (!canViewAllLeadsInRegion(actor.role) && lead.ownerId !== actor.id) {
+  const regionWide = mode === 'view' ? canViewAllLeadsInRegion(actor.role) : canActOnAllLeadsInRegion(actor.role);
+  if (!regionWide && lead.ownerId !== actor.id) {
     throw new ForbiddenError('You can only act on your own leads');
   }
   return lead;
@@ -99,7 +108,7 @@ export const leadService = {
   },
 
   async get(id: string, actor: AuthUser) {
-    return loadOwnedOrThrow(id, actor);
+    return loadOwnedOrThrow(id, actor, 'view');
   },
 
   async listFollowUps(actor: AuthUser, filters: ListLeadFollowUpsQuery) {
@@ -127,7 +136,7 @@ export const leadService = {
     const followUp = await leadRepository.findFollowUpById(followUpId);
     if (!followUp) throw new NotFoundError('Follow-up not found');
     assertSameRegionOrElevated(actor, followUp.lead.regionId);
-    if (!canViewAllLeadsInRegion(actor.role) && followUp.lead.ownerId !== actor.id) {
+    if (!canActOnAllLeadsInRegion(actor.role) && followUp.lead.ownerId !== actor.id) {
       throw new ForbiddenError('You can only act on your own leads');
     }
     if (followUp.completedAt) throw new BadRequestError('Follow-up is already complete');

@@ -294,18 +294,28 @@ export const leadRepository = {
   // nextActionAt nulls sort last since a follow-up with no reminder isn't
   // "due" anything; within that, newest-logged first.
   async listFollowUps(scopeWhere: { regionId?: string; ownerId?: string }, filters: ListLeadFollowUpsQuery) {
-    const { page, pageSize, ownerId, completed } = filters;
+    const { page, pageSize, ownerId, completed, dueFrom, dueTo } = filters;
     const leadWhere: Prisma.LeadWhereInput = { ...scopeWhere, deletedAt: null };
     if (ownerId && !scopeWhere.ownerId) leadWhere.ownerId = ownerId;
 
     const where: Prisma.LeadFollowUpWhereInput = { lead: leadWhere };
     if (completed !== undefined) where.completedAt = completed ? { not: null } : null;
+    if (dueFrom || dueTo) {
+      const window: Prisma.DateTimeFilter = {};
+      if (dueFrom) window.gte = dueFrom;
+      if (dueTo) window.lt = dueTo;
+      where.OR = [{ nextActionAt: window }, { nextActionAt: null, createdAt: window }];
+    }
     const skip = (page - 1) * pageSize;
     const [items, total] = await Promise.all([
       prisma.leadFollowUp.findMany({
         where,
         include: { lead: { select: { id: true, refNo: true, contactName: true, companyName: true } } },
-        orderBy: [{ nextActionAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
+        // A "done" list reads best most-recently-completed first; everything
+        // else is a queue, so soonest-due first.
+        orderBy: completed
+          ? [{ completedAt: 'desc' }, { createdAt: 'desc' }]
+          : [{ nextActionAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
         skip,
         take: pageSize,
       }),

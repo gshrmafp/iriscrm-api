@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import { EmployeeLifecycleStatus, EmploymentType, Gender, HrDocumentCategory } from '@prisma/client';
 import { queryBool } from '../../../core/validation/queryBool';
+import {
+  aadhaar, bankAccount, clearable, dateOfBirth, email, endNotBefore, esic, ifsc, mobile, pan, personName, pf, text, uan,
+} from '../../../core/validation/fields';
+import { LIMITS } from '../../../core/validation/patterns';
 
-const MOBILE_REGEX = /^(?:\+?91[-\s]?|0)?[6-9]\d{9}$/;
 const optionalDate = z.coerce.date().nullable().optional();
-const optionalText = (max = 300) => z.string().trim().max(max).nullable().optional();
+const optionalText = (max = 300) => clearable(text(max));
 
 export const listEmployeesQuerySchema = z.object({
   search: z.string().optional(), // name, email, employee code, phone
@@ -23,12 +26,12 @@ export type ListEmployeesQuery = z.infer<typeof listEmployeesQuerySchema>;
 
 // Fields an employee may edit on their own profile.
 const selfEditableShape = {
-  phone: z.string().trim().regex(MOBILE_REGEX, 'Enter a valid 10-digit mobile number').nullable().optional(),
-  personalEmail: z.string().trim().email('Enter a valid email').nullable().optional(),
-  currentAddress: optionalText(500),
-  permanentAddress: optionalText(500),
-  emergencyContactName: optionalText(120),
-  emergencyContactPhone: z.string().trim().regex(MOBILE_REGEX, 'Enter a valid 10-digit mobile number').nullable().optional(),
+  phone: clearable(mobile()),
+  personalEmail: clearable(email()),
+  currentAddress: optionalText(LIMITS.address),
+  permanentAddress: optionalText(LIMITS.address),
+  emergencyContactName: clearable(personName()),
+  emergencyContactPhone: clearable(mobile()),
   emergencyContactRel: optionalText(60),
 };
 
@@ -39,7 +42,7 @@ export type UpdateMyEmployeeProfileInput = z.infer<typeof updateMyProfileSchema>
 // as lifecycle events with `effectiveDate` (defaults to today).
 export const updateEmployeeSchema = z.object({
   ...selfEditableShape,
-  dateOfBirth: optionalDate,
+  dateOfBirth: clearable(dateOfBirth()),
   gender: z.nativeEnum(Gender).nullable().optional(),
   designationId: z.string().nullable().optional(),
   departmentId: z.string().nullable().optional(),
@@ -57,23 +60,21 @@ export const updateEmployeeSchema = z.object({
   workLocation: optionalText(200),
   effectiveDate: z.coerce.date().optional(),
   note: z.string().trim().max(500).optional(),
-});
+})
+  .superRefine(endNotBefore('probationStartsOn', 'probationEndsOn'))
+  .superRefine(endNotBefore('joiningDate', 'exitDate'));
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
-
-const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-const upper = (v: string) => v.trim().toUpperCase();
 
 // null clears a field; omitted leaves it unchanged.
 export const upsertStatutorySchema = z.object({
   bankName: optionalText(120),
-  bankAccount: z.string().trim().regex(/^\d{6,18}$/, 'Account number must be 6–18 digits').nullable().optional(),
-  ifsc: z.string().transform(upper).pipe(z.string().regex(IFSC_REGEX, 'Enter a valid IFSC (e.g. HDFC0001234)')).nullable().optional(),
-  pan: z.string().transform(upper).pipe(z.string().regex(PAN_REGEX, 'Enter a valid PAN (e.g. ABCDE1234F)')).nullable().optional(),
-  aadhaar: z.string().transform((v) => v.replace(/\s/g, '')).pipe(z.string().regex(/^\d{12}$/, 'Aadhaar must be 12 digits')).nullable().optional(),
-  uan: z.string().trim().regex(/^\d{12}$/, 'UAN must be 12 digits').nullable().optional(),
-  pfNumber: optionalText(30),
-  esiNumber: optionalText(30),
+  bankAccount: clearable(bankAccount()),
+  ifsc: clearable(ifsc()),
+  pan: clearable(pan()),
+  aadhaar: clearable(aadhaar()),
+  uan: clearable(uan()),
+  pfNumber: clearable(pf()),
+  esiNumber: clearable(esic()),
 });
 export type UpsertStatutoryInput = z.infer<typeof upsertStatutorySchema>;
 

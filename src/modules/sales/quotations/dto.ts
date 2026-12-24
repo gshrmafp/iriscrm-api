@@ -1,12 +1,13 @@
 import { z } from 'zod';
+import { amount, percent, text } from '../../../core/validation/fields';
 
 export const quotationLineInputSchema = z.object({
   catalogItemId: z.string().optional(),
-  description: z.string().min(1),
-  qty: z.coerce.number().positive(),
-  unitPrice: z.coerce.number().nonnegative(),
-  discount: z.coerce.number().nonnegative().default(0), // amount, not %
-  taxRatePct: z.coerce.number().nonnegative().default(0),
+  description: text(300, 1),
+  qty: z.coerce.number().positive('Quantity must be more than 0').max(99_999_999),
+  unitPrice: amount({ allowZero: true }),
+  discount: amount({ allowZero: true }).default(0), // amount, not %
+  taxRatePct: percent().default(0),
 });
 export type QuotationLineInput = z.infer<typeof quotationLineInputSchema>;
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PermissionEffect, Role, UserStatus } from '@prisma/client';
+import { email, newPassword, opt, personName, text } from '../../core/validation/fields';
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -13,9 +14,9 @@ export const refreshSchema = z.object({
 export type RefreshInput = z.infer<typeof refreshSchema>;
 
 export const createUserSchema = z.object({
-  name: z.string().min(1),
-  email: z.string().email(),
-  password: z.string().min(8),
+  name: personName(),
+  email: email(),
+  password: newPassword(),
   role: z.nativeEnum(Role),
   regionId: z.string().min(1),
   reportingToId: z.string().optional(),
@@ -23,8 +24,8 @@ export const createUserSchema = z.object({
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 
 export const createRegionSchema = z.object({
-  code: z.string().min(1).max(10),
-  name: z.string().min(1),
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2,10}$/, 'Use 2–10 letters or digits'),
+  name: text(80, 2),
 });
 export type CreateRegionInput = z.infer<typeof createRegionSchema>;
 
@@ -43,8 +44,8 @@ export type UpdateUserStatusInput = z.infer<typeof updateUserStatusSchema>;
 // separate.
 export const updateUserSchema = z
   .object({
-    name: z.string().min(1).optional(),
-    email: z.string().email().optional(),
+    name: personName().optional(),
+    email: email().optional(),
     role: z.nativeEnum(Role).optional(),
     regionId: z.string().min(1).optional(),
     reportingToId: z.string().nullable().optional(),
@@ -55,7 +56,7 @@ export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 export const permissionOverrideSchema = z.object({
   permissionKey: z.string().min(1),
   effect: z.nativeEnum(PermissionEffect),
-  reason: z.string().optional(),
+  reason: opt(text(500)),
   expiresAt: z.coerce.date().optional(),
 });
 export type PermissionOverrideInput = z.infer<typeof permissionOverrideSchema>;
@@ -64,22 +65,22 @@ export type PermissionOverrideInput = z.infer<typeof permissionOverrideSchema>;
 
 export const updateMyProfileSchema = z
   .object({
-    name: z.string().min(1).optional(),
-    email: z.string().email().optional(),
+    name: personName().optional(),
+    email: email().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, { message: 'No fields to update' });
 export type UpdateMyProfileInput = z.infer<typeof updateMyProfileSchema>;
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z.string().min(8),
+  newPassword: newPassword(),
 });
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
 // Super Admin sets a new password for another user. Same 8-char minimum as
 // createUserSchema; no currentPassword since the admin never knows it.
 export const resetUserPasswordSchema = z.object({
-  newPassword: z.string().min(8, 'Password must be at least 8 characters'),
+  newPassword: newPassword(),
 });
 export type ResetUserPasswordInput = z.infer<typeof resetUserPasswordSchema>;
 

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { DealType, OpportunityStage } from '@prisma/client';
+import { amount, endNotBefore, opt, reason, text } from '../../../core/validation/fields';
+import { LIMITS } from '../../../core/validation/patterns';
 
 // Fields needed to create an Opportunity from a qualified lead (Step 3 —
 // REQUIREMENT_IDENTIFIED path). Not a request-body schema of its own; the
@@ -12,7 +14,7 @@ export interface CreateOpportunityInput {
 
 export const transitionStageSchema = z.object({
   toStage: z.nativeEnum(OpportunityStage),
-  remark: z.string().optional(),
+  remark: opt(text(LIMITS.reason.max)),
 });
 export type TransitionStageInput = z.infer<typeof transitionStageSchema>;
 
@@ -22,30 +24,30 @@ export const reassignSchema = z.object({
 export type ReassignInput = z.infer<typeof reassignSchema>;
 
 export const markLostSchema = z.object({
-  reason: z.string().min(1),
+  reason: reason(),
 });
 export type MarkOppLostInput = z.infer<typeof markLostSchema>;
 
 export const winSchema = z.object({
   // Purchase Order — required to close a deal as won
-  poNumber: z.string().min(1, 'PO number is required'),
+  poNumber: text(60, 1),
   poDate: z.coerce.date(),
-  poAmount: z.coerce.number().positive('PO amount must be positive'),
-  poRemarks: z.string().max(1000).optional(),
+  poAmount: amount(),
+  poRemarks: opt(text(LIMITS.longNote)),
   poGpsLatitude: z.coerce.number().min(-90).max(90).optional(),
   poGpsLongitude: z.coerce.number().min(-180).max(180).optional(),
-  poLocation: z.string().max(300).optional(),
+  poLocation: opt(text(300)),
   // Installation hand-off
-  site: z.string().optional(),
+  site: opt(text(200)),
   bom: z.array(z.object({ catalogItemId: z.string(), qty: z.number().positive() })).optional(),
-  timeline: z.string().optional(),
+  timeline: opt(text(200)),
   customerId: z.string().optional(),
   // AMC hand-off
   amcType: z.enum(['COMPREHENSIVE', 'NON_COMPREHENSIVE']).optional(),
   amcFrequency: z.enum(['MONTHLY', 'QUARTERLY', 'ANNUAL']).optional(),
   amcStartDate: z.coerce.date().optional(),
   amcEndDate: z.coerce.date().optional(),
-});
+}).superRefine(endNotBefore('amcStartDate', 'amcEndDate'));
 export type WinInput = z.infer<typeof winSchema>;
 
 // ---------- Listing with pagination + filters ----------

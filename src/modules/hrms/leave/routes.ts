@@ -21,6 +21,7 @@ import {
   adjustSchema,
   createHoliday,
   createType,
+  deleteType,
   createTypeSchema,
   deleteHoliday,
   employeeBalances,
@@ -39,6 +40,8 @@ import {
 } from './admin';
 import {
   balanceReport,
+  openingBalances,
+  openingTemplateCsv,
   balanceReportCsv,
   calendarQuery,
   inbox,
@@ -100,6 +103,11 @@ const param = (req: Request) => idParam.parse(req.params).id;
  *     tags: [HRMS Leave]
  *     security: [{ bearerAuth: [] }]
  *     responses: { 200: { description: OK } }
+ *   delete:
+ *     summary: Delete a leave type that has never been used (hr.leave.manage). Used types return 409 — mark them inactive instead.
+ *     tags: [HRMS Leave]
+ *     security: [{ bearerAuth: [] }]
+ *     responses: { 200: { description: Deleted }, 409: { description: Type has leave history } }
  */
 leaveRouter.get(
   '/hrms/leave/types',
@@ -111,6 +119,7 @@ leaveRouter.get(
 );
 leaveRouter.post('/hrms/leave/types', ...manage, validateBody(createTypeSchema), asyncHandler(async (req, res) => ok(res, await createType(actorOf(req), req.body), 201)));
 leaveRouter.patch('/hrms/leave/types/:id', ...manage, validateBody(updateTypeSchema), asyncHandler(async (req, res) => ok(res, await updateType(actorOf(req), param(req), req.body))));
+leaveRouter.delete('/hrms/leave/types/:id', ...manage, asyncHandler(async (req, res) => ok(res, await deleteType(actorOf(req), param(req)))));
 
 /**
  * @openapi
@@ -358,6 +367,8 @@ leaveRouter.delete('/hrms/leave/holidays/:id', ...holidays, asyncHandler(async (
  *   post: { summary: 'HR: add or remove days with a note (audited)', tags: [HRMS Leave], security: [{ bearerAuth: [] }], responses: { 201: { description: Created } } }
  * /hrms/leave/balances:
  *   get: { summary: 'HR: everyone''s balances for a year (`format=csv` downloads)', tags: [HRMS Leave], security: [{ bearerAuth: [] }], responses: { 200: { description: OK } } }
+ * /hrms/leave/balances/opening:
+ *   get: { summary: 'HR: everyone''s opening figure per paid leave type for a year, with last year''s carry forward (`format=csv` downloads a filled-in template)', tags: [HRMS Leave], security: [{ bearerAuth: [] }], responses: { 200: { description: OK } } }
  * /hrms/leave/balances/import:
  *   post: { summary: 'HR: load opening balances { year, rows: [{ email, code, days }] }; re-importing replaces the opening figure', tags: [HRMS Leave], security: [{ bearerAuth: [] }], responses: { 200: { description: OK } } }
  * /hrms/leave/accrual/run:
@@ -375,6 +386,16 @@ leaveRouter.get(
     const q = req.query as unknown as z.infer<typeof reportQuery>;
     if (req.query.format === 'csv') return sendCsv(res, `leave-balances-${q.year}.csv`, await balanceReportCsv(actorOf(req), q));
     ok(res, await balanceReport(actorOf(req), q));
+  }),
+);
+leaveRouter.get(
+  '/hrms/leave/balances/opening',
+  ...manage,
+  validateQuery(reportQuery),
+  asyncHandler(async (req, res) => {
+    const q = req.query as unknown as z.infer<typeof reportQuery>;
+    if (req.query.format === 'csv') return sendCsv(res, `opening-balances-${q.year}.csv`, await openingTemplateCsv(actorOf(req), q));
+    ok(res, await openingBalances(actorOf(req), q));
   }),
 );
 leaveRouter.post('/hrms/leave/balances/import', ...manage, validateBody(openingImportSchema), asyncHandler(async (req, res) => ok(res, await importOpeningBalances(actorOf(req), req.body))));

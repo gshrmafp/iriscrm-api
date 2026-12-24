@@ -401,6 +401,65 @@ describe('HRMS leave API', () => {
     expect((await get('peer', `/hrms/leave/employees/${ids.exec}/balances?year=${year}`)).status).toBe(404);
   });
 
+  it('opening balances: grid shows the loaded figure, re-saving replaces it, null clears it', async () => {
+    const year = monday.getUTCFullYear() + 1; // a year no other test credits
+    const email = (await prisma.user.findUniqueOrThrow({ where: { id: ids.exec } })).email;
+    const put = (who: string, rows: object[]) => post(who, '/hrms/leave/balances/import', { year, rows });
+    expect((await put('manager', [{ email, code: 'CL', days: 4 }])).status).toBe(403);
+
+    const first = await put('hr', [{ email, code: 'CL', days: 4 }, { email, code: 'EL', days: 2.5 }, { email: 'nobody@example.com', code: 'CL', days: 1 }, { email, code: 'WFH', days: 1 }]);
+    expect(first.status).toBe(200);
+    expect(first.body.data).toMatchObject({ applied: 2, cleared: 0 });
+    expect(first.body.data.errors.map((e: { row: number }) => e.row)).toEqual([3, 4]);
+
+    const grid = async () => {
+      const res = await get('hr', `/hrms/leave/balances/opening?year=${year}&q=lv-exec`);
+      expect(res.status).toBe(200);
+      return res.body.data;
+    };
+    let data = await grid();
+    expect(data.types.map((t: { code: string }) => t.code)).toEqual(expect.arrayContaining(['CL', 'EL']));
+    expect(data.types.map((t: { code: string }) => t.code)).not.toContain('WFH');
+    expect(data.rows).toHaveLength(1);
+    expect(data.rows[0].opening).toEqual({ lt_cl: 4, lt_el: 2.5 });
+
+    await put('hr', [{ email, code: 'CL', days: 6 }, { email, code: 'EL', days: null }]);
+    data = await grid();
+    expect(data.rows[0].opening).toEqual({ lt_cl: 6 });
+    expect((await available('exec', 'CL', year)).adjusted).toBe(6);
+
+    const csv = await get('hr', `/hrms/leave/balances/opening?year=${year}&q=lv-exec&format=csv`);
+    expect(csv.text.split('\n')[0]).toMatch(/^\uFEFF?Email,Name,Branch,.*CL/);
+    expect(csv.text).toContain(email);
+    await put('hr', [{ email, code: 'CL', days: null }]);
+  });
+
+  it('deletes only leave types that have never been used', async () => {
+    // Works on its own throwaway types only — the suite shares the dev database.
+    const make = (suffix: string) => post('hr', '/hrms/leave/types', { code: `Z${suffix}${Date.now() % 100000}`, kind: LeaveKind.PAID, name: `Delete me ${suffix}`, color: '#3B82F6', accrualPerMonth: 1 });
+    const unused = await make('U');
+    expect(unused.status).toBe(201);
+    const list = await get('hr', '/hrms/leave/types?includeInactive=true');
+    expect(list.body.data.find((t: { id: string }) => t.id === unused.body.data.id)).toMatchObject({ usage: { requests: 0, ledgerEntries: 0 } });
+    expect((await del('manager', `/hrms/leave/types/${unused.body.data.id}`)).status).toBe(403);
+    expect((await del('hr', `/hrms/leave/types/${unused.body.data.id}`)).status).toBe(200);
+    expect(await prisma.leaveType.findUnique({ where: { id: unused.body.data.id } })).toBeNull();
+
+    // Once someone has a balance entry, the type stays and HR is told to deactivate it.
+    const used = await make('H');
+    const entry = await credit('exec', used.body.data.id, monday.getUTCFullYear(), 1);
+    try {
+      const refused = await del('hr', `/hrms/leave/types/${used.body.data.id}`);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.message).toMatch(/inactive/);
+      expect(await prisma.leaveType.findUnique({ where: { id: used.body.data.id } })).not.toBeNull();
+    } finally {
+      await prisma.leaveLedgerEntry.delete({ where: { id: entry.id } });
+      await prisma.leaveType.delete({ where: { id: used.body.data.id } });
+    }
+    expect((await del('hr', '/hrms/leave/types/does-not-exist')).status).toBe(404);
+  });
+
   it('comp-off: claim a worked weekly off, manager approves, credit expires unused', async () => {
     let sunday = addDays(today, -1);
     while (sunday.getUTCDay() !== 0) sunday = addDays(sunday, -1);

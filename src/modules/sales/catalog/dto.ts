@@ -1,14 +1,16 @@
 import { z } from 'zod';
 import { PriceRuleType } from '@prisma/client';
 import { queryBool } from '../../../core/validation/queryBool';
+import { amount, endNotBefore, text } from '../../../core/validation/fields';
+import { LIMITS } from '../../../core/validation/patterns';
 
 export const createCatalogItemSchema = z.object({
-  code: z.string().min(1),
-  name: z.string().min(1),
-  category: z.string().min(1),
-  unit: z.string().min(1),
-  basePrice: z.coerce.number().positive(),
-  taxClass: z.string().min(1),
+  code: text(40, 1),
+  name: text(LIMITS.orgName.max, 2),
+  category: text(60, 1),
+  unit: text(20, 1),
+  basePrice: amount(),
+  taxClass: text(20, 1),
 });
 export type CreateCatalogItemInput = z.infer<typeof createCatalogItemSchema>;
 
@@ -41,5 +43,5 @@ export const createPriceRuleSchema = z.object({
   value: z.coerce.number(),
   effectiveFrom: z.coerce.date(),
   effectiveTo: z.coerce.date().optional(),
-});
+}).superRefine(endNotBefore('effectiveFrom', 'effectiveTo'));
 export type CreatePriceRuleInput = z.infer<typeof createPriceRuleSchema>;

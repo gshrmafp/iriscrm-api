@@ -11,7 +11,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
   if (err instanceof ZodError) {
     return res.status(422).json({
       success: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: err.flatten() },
+      error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: validationDetails(err) },
     });
   }
 
@@ -33,4 +33,21 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
       message: process.env.NODE_ENV === 'production' ? 'Something went wrong' : `Something went wrong: ${prismaMsg}`,
     },
   });
+}
+
+/**
+ * `err.flatten()` keys errors by the top-level field only, so a bad
+ * `contacts[0].phone` lands on "contacts". Also add the full dotted path
+ * ("contacts.0.phone") so forms can mark the exact input. Existing top-level
+ * keys are unchanged.
+ */
+export function validationDetails(err: ZodError) {
+  const flat = err.flatten();
+  const fieldErrors: Record<string, string[]> = { ...(flat.fieldErrors as Record<string, string[]>) };
+  for (const issue of err.issues) {
+    if (issue.path.length < 2) continue;
+    const key = issue.path.join('.');
+    (fieldErrors[key] ??= []).push(issue.message);
+  }
+  return { formErrors: flat.formErrors, fieldErrors };
 }

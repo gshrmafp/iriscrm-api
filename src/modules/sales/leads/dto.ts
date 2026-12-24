@@ -1,12 +1,11 @@
 import { z } from 'zod';
 import { FollowUpPriority, LeadStatus, OpportunityStage } from '@prisma/client';
 import { queryBool } from '../../../core/validation/queryBool';
-
-// Indian mobile numbers: 10 digits starting 6-9, with an optional +91/91/0 STD-style prefix.
-const MOBILE_REGEX = /^(?:\+?91[-\s]?|0)?[6-9]\d{9}$/;
+import { amount, email, mobile, opt, orgName, personName, reason, text } from '../../../core/validation/fields';
+import { LIMITS } from '../../../core/validation/patterns';
 
 export const addFollowUpSchema = z.object({
-  note: z.string().min(1),
+  note: text(LIMITS.longNote, 1),
   channel: z.enum(['call', 'meeting', 'email']),
   nextActionAt: z.coerce.date().optional(),
   priority: z.nativeEnum(FollowUpPriority).optional(),
@@ -17,7 +16,7 @@ export type AddFollowUpInput = z.infer<typeof addFollowUpSchema>;
 // it already has from the location permission granted post-login; none of
 // these are required so a meeting can still be logged if GPS is unavailable).
 export const addMeetingSchema = z.object({
-  note: z.string().min(1, 'Meeting note is required').max(400, 'Note must be 400 characters or fewer'),
+  note: text(LIMITS.note, 1),
   gpsLatitude: z.coerce.number().min(-90).max(90).optional(),
   gpsLongitude: z.coerce.number().min(-180).max(180).optional(),
   visitLocation: z.string().max(300).optional(),
@@ -89,6 +88,11 @@ export type TeamPerformanceQuery = z.infer<typeof teamPerformanceQuerySchema>;
 export const listLeadFollowUpsQuerySchema = z.object({
   ownerId: z.string().optional(),
   completed: queryBool().optional(),
+  // Due window, as instants from the caller (the app sends its own local-day
+  // boundaries, so "today" means the user's today, not the server's). A
+  // follow-up with no reminder falls back to when it was logged.
+  dueFrom: z.coerce.date().optional(),
+  dueTo: z.coerce.date().optional(),
   page: z.coerce.number().int().positive().optional().default(1),
   pageSize: z.coerce.number().int().positive().max(200).optional().default(50),
 });
@@ -98,8 +102,8 @@ export type ListLeadFollowUpsQuery = z.infer<typeof listLeadFollowUpsQuerySchema
 
 export const saveStep1Schema = z
   .object({
-    companyName: z.string().min(1, 'Company name is required'),
-    remarks: z.string().min(1, 'Remarks are required').max(400, 'Remarks must be 400 characters or fewer'),
+    companyName: orgName(),
+    remarks: text(LIMITS.note, 1),
     gpsLatitude: z.coerce.number().min(-90).max(90),
     gpsLongitude: z.coerce.number().min(-180).max(180),
     visitLocation: z.string().min(1, 'Location is required').max(300),
@@ -107,29 +111,29 @@ export const saveStep1Schema = z
 export type SaveStep1Input = z.infer<typeof saveStep1Schema>;
 
 export const saveStep2Schema = z.object({
-  contactName: z.string().min(1, 'Customer name is required'),
-  contactPhone: z.string().regex(MOBILE_REGEX, 'Enter a valid 10-digit mobile number'),
-  contactEmail: z.string().email('Enter a valid email').optional().or(z.literal('')),
-  discussionNote: z.string().min(1, 'Discussion note is required').max(400, 'Discussion note must be 400 characters or fewer'),
+  contactName: personName(),
+  contactPhone: mobile(),
+  contactEmail: opt(email()),
+  discussionNote: text(LIMITS.note, 1),
 });
 export type SaveStep2Input = z.infer<typeof saveStep2Schema>;
 
 export const saveStep3Schema = z.discriminatedUnion('path', [
   z.object({
     path: z.literal('NOT_QUALIFIED'),
-    remark: z.string().min(1, 'Remark is required'),
+    remark: reason(),
   }),
   z.object({
     path: z.literal('FUTURE_POTENTIAL'),
     followUpDate: z.coerce.date(),
-    remarks: z.string().max(1000).optional(),
+    remarks: opt(text(LIMITS.longNote)),
   }),
   z.object({
     path: z.literal('REQUIREMENT_IDENTIFIED'),
     dealType: z.enum(['INSTALLATION', 'AMC', 'MAINTENANCE']),
-    quotationRef: z.string().min(1, 'Quotation number is required'),
+    quotationRef: text(60, 1),
     quotationDate: z.coerce.date(),
-    quotationAmount: z.coerce.number().positive('Amount must be positive'),
+    quotationAmount: amount(),
   }),
 ]);
 export type SaveStep3Input = z.infer<typeof saveStep3Schema>;

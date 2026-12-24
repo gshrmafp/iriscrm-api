@@ -52,8 +52,17 @@ export const createTypeSchema = z.object({
 export const updateTypeSchema = z.object(typeFields).partial();
 
 export async function listTypes(includeInactive: boolean) {
-  const rows = await prisma.leaveType.findMany({ where: includeInactive ? {} : { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
-  return rows.map(serializeType);
+  if (!includeInactive) {
+    const rows = await prisma.leaveType.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+    return rows.map(serializeType);
+  }
+  // The admin list also says how much history each type has, so the UI can
+  // offer delete only for types nobody has used.
+  const rows = await prisma.leaveType.findMany({
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    include: { _count: { select: { requests: true, ledger: true } } },
+  });
+  return rows.map(({ _count, ...t }) => ({ ...serializeType(t), usage: { requests: _count.requests, ledgerEntries: _count.ledger } }));
 }
 
 export async function createType(actor: AuthUser, input: z.infer<typeof createTypeSchema>) {
@@ -73,6 +82,31 @@ export async function updateType(actor: AuthUser, id: string, input: z.infer<typ
   const row = await prisma.leaveType.update({ where: { id }, data: input });
   await audit(prisma, { entityType: 'LeaveType', entityId: id, action: 'UPDATE', actor, to: Object.keys(input) });
   return serializeType(row);
+}
+
+/**
+ * Deletes a leave type that has never been used. Once a type has requests or
+ * balance entries it is part of people's leave history, so it can only be
+ * marked inactive (which stops new applications and keeps the records).
+ */
+export async function deleteType(actor: AuthUser, id: string) {
+  const existing = await prisma.leaveType.findUnique({ where: { id }, include: { _count: { select: { requests: true, ledger: true } } } });
+  if (!existing) throw new NotFoundError('Leave type not found');
+  const { requests, ledger } = existing._count;
+  const inUse = (n: number) => new ConflictError(
+    `${existing.name} is already in use (${n} leave record${n === 1 ? '' : 's'}), so it can't be deleted. Mark it inactive instead — that stops new applications and keeps past records.`,
+    { code: 'TYPE_IN_USE', requests, ledgerEntries: ledger },
+  );
+  if (requests || ledger) throw inUse(requests + ledger);
+  try {
+    await prisma.leaveType.delete({ where: { id } });
+  } catch (error) {
+    // Someone applied for it between the check and the delete.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') throw inUse(1);
+    throw error;
+  }
+  await audit(prisma, { entityType: 'LeaveType', entityId: id, action: 'DELETE', actor, from: { code: existing.code, name: existing.name } });
+  return { id };
 }
 
 // ── Holidays ────────────────────────────────────────────────────────────────
@@ -191,7 +225,17 @@ export const adjustSchema = z.object({
 });
 export const openingImportSchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100),
-  rows: z.array(z.object({ email: z.string().trim().toLowerCase().email(), code: z.string().trim().toUpperCase(), days: z.coerce.number().min(0).max(366) })).min(1).max(2000),
+  rows: z
+    .array(
+      z.object({
+        email: z.string().trim().toLowerCase().email(),
+        code: z.string().trim().toUpperCase(),
+        // null clears the opening figure for that person and type.
+        days: z.number().min(0).max(366).multipleOf(0.01).nullable(),
+      }),
+    )
+    .min(1)
+    .max(5000),
 });
 
 async function employeeByUserId(userId: string) {
@@ -262,31 +306,48 @@ export async function adjustBalance(actor: AuthUser, userId: string, input: z.in
 // earlier opening figure for that person/type/year.
 export async function importOpeningBalances(actor: AuthUser, input: z.infer<typeof openingImportSchema>) {
   const types = await prisma.leaveType.findMany();
-  const errors: { row: number; message: string }[] = [];
+  const emails = [...new Set(input.rows.map((r) => r.email))];
+  const users = await prisma.user.findMany({
+    where: { email: { in: emails } },
+    select: { email: true, regionId: true, status: true, employee: { select: { id: true, lifecycleStatus: true } } },
+  });
+  const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
+  const errors: { row: number; email: string; code: string; message: string }[] = [];
   let applied = 0;
+  let cleared = 0;
   for (const [i, row] of input.rows.entries()) {
+    const fail = (message: string) => errors.push({ row: i + 1, email: row.email, code: row.code, message });
     const type = types.find((t) => t.code === row.code);
-    if (!type || !tracksBalance(type.kind)) {
-      errors.push({ row: i + 1, message: `Unknown or non-balance leave type ${row.code}` });
+    if (!type) {
+      fail(`Unknown leave type ${row.code}`);
       continue;
     }
-    const user = await prisma.user.findUnique({ where: { email: row.email }, select: { id: true, regionId: true, status: true, employee: { select: { id: true, lifecycleStatus: true } } } });
+    if (!tracksBalance(type.kind)) {
+      fail(`${type.name} has no balance`);
+      continue;
+    }
+    const user = byEmail.get(row.email);
     if (!user?.employee || user.status !== UserStatus.ACTIVE || user.employee.lifecycleStatus === EmployeeLifecycleStatus.EXITED) {
-      errors.push({ row: i + 1, message: `No active employee with email ${row.email}` });
+      fail(`No active employee with email ${row.email}`);
       continue;
     }
     if (!isCross(actor) && user.regionId !== actor.regionId) {
-      errors.push({ row: i + 1, message: `${row.email} is in another branch` });
+      fail(`${row.email} is in another branch`);
       continue;
     }
-    const key = { employeeId_leaveTypeId_kind_period: { employeeId: user.employee.id, leaveTypeId: type.id, kind: LeaveLedgerKind.ADJUSTMENT, period: `opening-${input.year}` } };
+    const id = { employeeId: user.employee.id, leaveTypeId: type.id, kind: LeaveLedgerKind.ADJUSTMENT, period: `opening-${input.year}` };
+    if (row.days === null) {
+      const gone = await prisma.leaveLedgerEntry.deleteMany({ where: id });
+      cleared += gone.count;
+      continue;
+    }
     await prisma.leaveLedgerEntry.upsert({
-      where: key,
-      create: { ...key.employeeId_leaveTypeId_kind_period, year: input.year, days: row.days, note: 'Opening balance', createdById: actor.id },
+      where: { employeeId_leaveTypeId_kind_period: id },
+      create: { ...id, year: input.year, days: row.days, note: 'Opening balance', createdById: actor.id },
       update: { days: row.days, createdById: actor.id },
     });
     applied++;
   }
-  await audit(prisma, { entityType: 'LeaveBalance', entityId: 'IMPORT', action: 'OPENING_IMPORT', actor, to: { year: input.year, applied, errors: errors.length } });
-  return { applied, errors };
+  await audit(prisma, { entityType: 'LeaveBalance', entityId: 'IMPORT', action: 'OPENING_IMPORT', actor, to: { year: input.year, applied, cleared, errors: errors.length } });
+  return { applied, cleared, errors };
 }

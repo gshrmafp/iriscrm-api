@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { EmployeeLifecycleStatus, EmploymentType, Gender, OnboardingTaskOwner, Role } from '@prisma/client';
 
-const MOBILE_REGEX = /^(?:\+?91[-\s]?|0)?[6-9]\d{9}$/;
+import { clearable, dateOfBirth, email, endNotBefore, mobile, newPassword, personName, text } from '../../../core/validation/fields';
+
 const optionalId = z.string().min(1).nullable().optional();
 const optionalDate = z.coerce.date().nullable().optional();
 
@@ -9,9 +10,9 @@ const optionalDate = z.coerce.date().nullable().optional();
 // onboarding checklist, atomically.
 export const onboardEmployeeSchema = z.object({
   // Account
-  name: z.string().trim().min(1).max(120),
-  email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(8, 'Temporary password must be at least 8 characters'),
+  name: personName(),
+  email: email(),
+  password: newPassword(),
   role: z.nativeEnum(Role),
   regionId: z.string().min(1),
   reportingToId: optionalId,
@@ -26,15 +27,15 @@ export const onboardEmployeeSchema = z.object({
   joiningDate: z.coerce.date(),
   probationEndsOn: optionalDate,
   noticePeriodDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
-  workLocation: z.string().trim().max(200).nullable().optional(),
+  workLocation: clearable(text(200)),
   // Personal
-  phone: z.string().trim().regex(MOBILE_REGEX, 'Enter a valid 10-digit mobile number').nullable().optional(),
-  personalEmail: z.string().trim().email('Enter a valid email').nullable().optional(),
-  dateOfBirth: optionalDate,
+  phone: clearable(mobile()),
+  personalEmail: clearable(email()),
+  dateOfBirth: clearable(dateOfBirth()),
   gender: z.nativeEnum(Gender).nullable().optional(),
   // Checklist template to copy; null/omitted = no checklist.
   templateId: optionalId,
-});
+}).superRefine(endNotBefore('joiningDate', 'probationEndsOn'));
 export type OnboardEmployeeInput = z.infer<typeof onboardEmployeeSchema>;
 
 export const updateOnboardingTaskSchema = z.object({ done: z.boolean() });

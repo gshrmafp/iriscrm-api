@@ -1,23 +1,24 @@
 import { z } from 'zod';
 import { queryBool } from '../../core/validation/queryBool';
+import { amount, email, mobile, opt, orgName, personName, pincode, text } from '../../core/validation/fields';
 
 const contactSchema = z.object({
-  name: z.string().min(1),
-  phone: z.string().optional(),
-  email: z.string().email().optional().or(z.literal('')),
+  name: personName(),
+  phone: opt(mobile()),
+  email: opt(email()),
 });
 
 const addressSchema = z.object({
-  line1: z.string().min(1),
-  city: z.string().optional(),
-  state: z.string().optional(),
-  pincode: z.string().optional(),
+  line1: text(200, 1),
+  city: opt(text(80)),
+  state: opt(text(80)),
+  pincode: opt(pincode()),
 });
 
 export const createCustomerSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: orgName(),
   type: z.string().min(1, 'Type is required'), // e.g. Individual, Business
-  revenue: z.coerce.number().positive().optional(), // annual revenue, sales-entered estimate
+  revenue: opt(amount()), // annual revenue, sales-entered estimate
   contacts: z.array(contactSchema).optional(),
   addresses: z.array(addressSchema).optional(),
   regionId: z.string().optional(), // Admin may override; defaults to creator's region

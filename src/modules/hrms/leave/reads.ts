@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EmployeeLifecycleStatus, LeaveRequestStatus, Prisma, UserStatus } from '@prisma/client';
+import { EmployeeLifecycleStatus, LeaveKind, LeaveLedgerKind, LeaveRequestStatus, Prisma, UserStatus } from '@prisma/client';
 import { prisma } from '../../../core/db/prisma';
 import { ForbiddenError } from '../../../core/errors/AppError';
 import { AuthUser } from '../../../core/middleware/types';
@@ -45,6 +45,8 @@ export const listQuery = z.object({
   to: dateOnly.optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(500).default(50),
+  // Kept so the route can see it: the validator replaces req.query with the parsed object.
+  format: z.enum(['csv']).optional(),
 });
 export const reportQuery = z.object({
   year: z.coerce.number().int().min(2000).max(2100).default(() => todayInHrTimezone().getUTCFullYear()),
@@ -52,6 +54,7 @@ export const reportQuery = z.object({
   q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  format: z.enum(['csv']).optional(),
 });
 
 // ── Mine ────────────────────────────────────────────────────────────────────
@@ -356,15 +359,20 @@ export async function requestsCsv(actor: AuthUser, q: z.infer<typeof listQuery>)
 
 // Everyone's balances for a year (one row per employee, a column group per type).
 // One page of everyone's balances (`all` for the CSV download).
-export async function balanceReport(actor: AuthUser, q: z.infer<typeof reportQuery>, all = false) {
-  await assertHr(actor);
-  const where: Prisma.EmployeeWhereInput = {
+// Active employees HR may manage balances for, with the report's filters.
+function balanceEmployeeWhere(actor: AuthUser, q: { departmentId?: string; q?: string }): Prisma.EmployeeWhereInput {
+  return {
     AND: [
       { lifecycleStatus: { not: EmployeeLifecycleStatus.EXITED }, user: { status: UserStatus.ACTIVE, ...(isCross(actor) ? {} : { regionId: actor.regionId }) } },
       q.departmentId ? inDepartment(q.departmentId) : {},
       q.q ? { OR: [{ user: { name: { contains: q.q, mode: 'insensitive' } } }, { user: { email: { contains: q.q, mode: 'insensitive' } } }] } : {},
     ],
   };
+}
+
+export async function balanceReport(actor: AuthUser, q: z.infer<typeof reportQuery>, all = false) {
+  await assertHr(actor);
+  const where = balanceEmployeeWhere(actor, q);
   const [employees, total] = await Promise.all([
     prisma.employee.findMany({
       where,
@@ -424,4 +432,59 @@ export async function upcomingHolidays(actor: AuthUser, limit = 5) {
   const today = todayInHrTimezone();
   const rows = await holidaysBetween(prisma, actor.regionId, today, new Date(Date.UTC(today.getUTCFullYear() + 1, 11, 31)));
   return rows.slice(0, limit);
+}
+
+// ── Opening balances (go-live) ──────────────────────────────────────────────
+// The figure HR loaded per person and paid leave type for a year. It's stored
+// as one ADJUSTMENT entry per person/type with period "opening-<year>", so
+// saving again replaces it. `carried` (last year's carry forward) is shown
+// alongside so HR doesn't count the same days twice.
+
+export const openingPeriod = (year: number) => `opening-${year}`;
+
+export async function openingBalances(actor: AuthUser, q: z.infer<typeof reportQuery>, all = false) {
+  await assertHr(actor);
+  const where = balanceEmployeeWhere(actor, q);
+  const [types, employees, total] = await Promise.all([
+    prisma.leaveType.findMany({ where: { active: true, kind: LeaveKind.PAID }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, code: true, name: true, color: true } }),
+    prisma.employee.findMany({
+      where,
+      select: { id: true, userId: true, department: { select: { name: true } }, user: { select: { name: true, email: true, region: { select: { name: true } } } } },
+      orderBy: { user: { name: 'asc' } },
+      skip: all ? 0 : (q.page - 1) * q.pageSize,
+      take: all ? 5000 : q.pageSize,
+    }),
+    prisma.employee.count({ where }),
+  ]);
+  const entries = employees.length
+    ? await prisma.leaveLedgerEntry.findMany({
+        where: {
+          employeeId: { in: employees.map((e) => e.id) },
+          year: q.year,
+          OR: [{ kind: LeaveLedgerKind.ADJUSTMENT, period: openingPeriod(q.year) }, { kind: LeaveLedgerKind.CARRY_FORWARD }],
+        },
+        select: { employeeId: true, leaveTypeId: true, kind: true, days: true },
+      })
+    : [];
+  const rows = employees.map((e) => {
+    const opening: Record<string, number> = {};
+    const carried: Record<string, number> = {};
+    for (const x of entries) {
+      if (x.employeeId !== e.id) continue;
+      const bucket = x.kind === LeaveLedgerKind.ADJUSTMENT ? opening : carried;
+      if (x.kind === LeaveLedgerKind.CARRY_FORWARD && num(x.days) <= 0) continue;
+      bucket[x.leaveTypeId] = (bucket[x.leaveTypeId] ?? 0) + num(x.days);
+    }
+    return { userId: e.userId, name: e.user.name, email: e.user.email, department: e.department?.name ?? null, region: e.user.region.name, opening, carried };
+  });
+  return { year: q.year, types, rows, page: q.page, pageSize: q.pageSize, total, totalPages: totalPages(total, q.pageSize) };
+}
+
+/** A filled-in template: Email, Name, Branch, then one column per paid leave type. */
+export async function openingTemplateCsv(actor: AuthUser, q: z.infer<typeof reportQuery>) {
+  const data = await openingBalances(actor, q, true);
+  return toCsv(
+    ['Email', 'Name', 'Branch', ...data.types.map((t) => t.code)],
+    data.rows.map((r) => [r.email, r.name, r.region, ...data.types.map((t) => r.opening[t.id] ?? '')]),
+  );
 }
