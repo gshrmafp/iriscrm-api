@@ -8,6 +8,7 @@ import { swaggerSpec } from './core/http/swagger';
 import { renderStatusPage } from './core/http/statusPage';
 import { errorMiddleware, notFoundMiddleware } from './core/http/errorMiddleware';
 import { identityRouter } from './modules/identity/routes';
+import { sessionRouter } from './modules/identity/sessions';
 import { catalogRouter } from './modules/sales/catalog/routes';
 import { leadRouter } from './modules/sales/leads/routes';
 import { opportunityRouter } from './modules/sales/opportunities/routes';
@@ -24,6 +25,8 @@ import { brandingRouter } from './modules/branding/routes';
 export function createApp() {
   const app = express();
 
+  // Behind Nginx on the same host: take the client IP from X-Forwarded-For.
+  app.set('trust proxy', 'loopback');
   app.use(helmet());
   app.use(cors());
   app.use(express.json());
@@ -37,6 +40,7 @@ export function createApp() {
 
   const v1 = express.Router();
   v1.use(identityRouter);
+  v1.use(sessionRouter);
   v1.use(catalogRouter);
   v1.use(leadRouter);
   v1.use(opportunityRouter);

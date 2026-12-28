@@ -8,6 +8,7 @@ import { AuthUser } from '../../core/middleware/types';
 import { generateId } from '../../core/utils/idGenerator';
 import { ROLE_DEFAULT_PERMISSIONS, CROSS_REGION_ROLES, PERMISSIONS } from '../../config/permissions';
 import { identityRepository } from './repository';
+import { RequestContext, assertLegacyTokenAllowed, endSession, startSession, touchSession } from './sessions';
 import {
   ChangePasswordInput,
   CreateRegionInput,
@@ -36,29 +37,49 @@ async function roleDefaultsByRole(): Promise<Record<Role, string[]>> {
   return out;
 }
 
-function signAccessToken(user: { id: string; role: Role; regionId: string }) {
+// Both tokens carry the login session id (`sid`) so a device can be signed out.
+function signAccessToken(user: { id: string; role: Role; regionId: string }, sid: string) {
   const options: jwt.SignOptions = { expiresIn: env.JWT_ACCESS_TTL as jwt.SignOptions['expiresIn'] };
-  return jwt.sign({ sub: user.id, role: user.role, regionId: user.regionId }, env.JWT_ACCESS_SECRET, options);
+  return jwt.sign({ sub: user.id, role: user.role, regionId: user.regionId, sid }, env.JWT_ACCESS_SECRET, options);
 }
 
-function signRefreshToken(user: { id: string }) {
+function signRefreshToken(user: { id: string }, sid: string) {
   const options: jwt.SignOptions = { expiresIn: env.JWT_REFRESH_TTL as jwt.SignOptions['expiresIn'] };
-  return jwt.sign({ sub: user.id }, env.JWT_REFRESH_SECRET, options);
+  return jwt.sign({ sub: user.id, sid }, env.JWT_REFRESH_SECRET, options);
+}
+
+interface RefreshPayload {
+  sub: string;
+  sid?: string;
+  iat?: number;
 }
 
 export const identityService = {
-  async login(input: LoginInput) {
+  async login(input: LoginInput, ctx: RequestContext = {}) {
     const user = await identityRepository.findUserByEmail(input.email);
     if (!user || user.status !== 'ACTIVE') throw new UnauthorizedError('Invalid credentials');
 
     const passwordOk = await argon2.verify(user.passwordHash, input.password);
     if (!passwordOk) throw new UnauthorizedError('Invalid credentials');
 
+    const session = await startSession(user.id, input.device, ctx);
     return {
-      accessToken: signAccessToken(user),
-      refreshToken: signRefreshToken(user),
+      accessToken: signAccessToken(user, session.id),
+      refreshToken: signRefreshToken(user, session.id),
       user: { id: user.id, name: user.name, email: user.email, role: user.role, regionId: user.regionId },
     };
+  },
+
+  // Ends this device's session. Always succeeds: logging out twice, or with an
+  // expired token, still leaves the device logged out.
+  async logout(refreshToken: string) {
+    try {
+      const payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET, { ignoreExpiration: true }) as RefreshPayload;
+      if (payload.sid) await endSession(payload.sid, 'LOGOUT');
+    } catch {
+      // A malformed token has no session to end.
+    }
+    return { loggedOut: true };
   },
 
   async getMe(actorId: string) {
@@ -94,10 +115,10 @@ export const identityService = {
     return { message: 'Password changed successfully' };
   },
 
-  async refresh(refreshToken: string) {
-    let payload: { sub: string };
+  async refresh(refreshToken: string, ctx: RequestContext = {}) {
+    let payload: RefreshPayload;
     try {
-      payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as { sub: string };
+      payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as RefreshPayload;
     } catch {
       throw new UnauthorizedError('Invalid or expired refresh token');
     }
@@ -105,7 +126,15 @@ export const identityService = {
     const user = await identityRepository.findUserById(payload.sub);
     if (!user || user.status !== 'ACTIVE') throw new UnauthorizedError('User no longer active');
 
-    return { accessToken: signAccessToken(user) };
+    if (payload.sid) {
+      await touchSession(payload.sid, user.id, ctx);
+      return { accessToken: signAccessToken(user, payload.sid) };
+    }
+    // A token from before session tracking: start tracking this device now and
+    // hand back a refresh token that carries the new session id.
+    await assertLegacyTokenAllowed(user.id, payload.iat);
+    const session = await startSession(user.id, undefined, ctx);
+    return { accessToken: signAccessToken(user, session.id), refreshToken: signRefreshToken(user, session.id) };
   },
 
   // Admin (Super Admin, or Regional Admin within own region) creates a user.

@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { deviceSchema } from './sessions';
 import { PermissionEffect, Role, UserStatus } from '@prisma/client';
 import { email, newPassword, opt, personName, text } from '../../core/validation/fields';
 
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  device: deviceSchema,
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
@@ -12,6 +14,10 @@ export const refreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
 export type RefreshInput = z.infer<typeof refreshSchema>;
+
+export const logoutSchema = z.object({
+  refreshToken: z.string().min(1),
+});
 
 export const createUserSchema = z.object({
   name: personName(),

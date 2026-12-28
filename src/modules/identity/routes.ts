@@ -14,6 +14,7 @@ import {
   loginSchema,
   permissionOverrideSchema,
   refreshSchema,
+  logoutSchema,
   updateMyProfileSchema,
   updateRegionSchema,
   updateUserSchema,
@@ -205,6 +206,21 @@ identityRouter.post(
  *       200: { description: OK }
  */
 identityRouter.post('/auth/refresh', validateBody(refreshSchema), asyncHandler(identityController.refresh));
+
+/**
+ * @openapi
+ * /auth/logout:
+ *   post:
+ *     summary: End this device's login session. No access token needed; always succeeds.
+ *     tags: [Identity]
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [refreshToken], properties: { refreshToken: { type: string } } }
+ *     responses:
+ *       200: { description: OK }
+ */
+identityRouter.post('/auth/logout', validateBody(logoutSchema), asyncHandler(identityController.logout));
 
 /**
  * @openapi

@@ -95,8 +95,50 @@ model User {
   // source of truth for login, role, region and reporting manager.
   employee Employee?
 
+  sessions UserSession[]
+
   @@index([regionId])
   @@map("users")
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
+  OTHER
+}
+
+enum SessionEndReason {
+  LOGOUT
+  SIGNED_OUT_BY_ADMIN
+  SIGNED_OUT_BY_USER
+  REPLACED
+}
+
+// One row per login on a device. Refresh tokens carry the session id (`sid`),
+// so ending a session here stops that device at its next token refresh.
+model UserSession {
+  id         String            @id @default(cuid())
+  userId     String
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId   String? // app-supplied: Android ID / iOS vendor ID / browser-generated
+  deviceName String
+  platform   DevicePlatform
+  model      String?
+  osVersion  String?
+  appVersion String?
+  ipAddress  String?
+  userAgent  String?
+  loginAt    DateTime          @default(now())
+  lastSeenAt DateTime          @default(now())
+  endedAt    DateTime?
+  endReason  SessionEndReason?
+  endedById  String?
+
+  @@index([userId, loginAt])
+  @@index([deviceId])
+  @@index([endedAt])
+  @@map("user_sessions")
 }
 
 // Default permission set per role (Section 3.2 permission matrix), configurable without a redeploy.

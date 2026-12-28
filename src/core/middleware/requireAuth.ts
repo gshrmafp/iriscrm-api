@@ -5,6 +5,7 @@ import { env } from '../../config/env';
 import { prisma } from '../db/prisma';
 import { AccountInactiveError, RegionInactiveError, UnauthorizedError } from '../errors/AppError';
 import { CROSS_REGION_ROLES } from '../../config/permissions';
+import { SessionEndedError } from '../errors/SessionEndedError';
 import { asyncHandler } from '../http/asyncHandler';
 import './types';
 
@@ -12,6 +13,7 @@ export interface AccessTokenPayload {
   sub: string;
   role: Role;
   regionId: string;
+  sid?: string;
 }
 
 // Re-checks the user's live status and their region's active flag against
@@ -39,7 +41,12 @@ export const requireAuth = asyncHandler(async (req: Request, _res: Response, nex
 
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { status: true, region: { select: { active: true } } },
+    select: {
+      status: true,
+      region: { select: { active: true } },
+      // A device signed out by an admin (or the user) stops on its next request.
+      ...(payload.sid ? { sessions: { where: { id: payload.sid }, select: { endedAt: true } } } : {}),
+    },
   });
   if (!user || user.status !== 'ACTIVE') {
     throw new AccountInactiveError();
@@ -48,6 +55,11 @@ export const requireAuth = asyncHandler(async (req: Request, _res: Response, nex
     throw new RegionInactiveError();
   }
 
-  req.user = { id: payload.sub, role: payload.role, regionId: payload.regionId };
+  if (payload.sid) {
+    const session = (user as { sessions?: { endedAt: Date | null }[] }).sessions?.[0];
+    if (!session || session.endedAt) throw new SessionEndedError();
+  }
+
+  req.user = { id: payload.sub, role: payload.role, regionId: payload.regionId, sid: payload.sid };
   next();
 });

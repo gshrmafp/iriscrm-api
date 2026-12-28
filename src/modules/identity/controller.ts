@@ -3,11 +3,12 @@ import { ok } from '../../core/http/response';
 import { ForbiddenError, UnauthorizedError } from '../../core/errors/AppError';
 import { getEffectivePermissions } from '../../core/rbac/effectivePermissions';
 import { identityService } from './service';
+import { contextOf } from './sessions';
 import { ListUsersQuery } from './dto';
 
 export const identityController = {
   async login(req: Request, res: Response) {
-    const result = await identityService.login(req.body);
+    const result = await identityService.login(req.body, contextOf(req));
     ok(res, result);
   },
 
@@ -36,8 +37,12 @@ export const identityController = {
   },
 
   async refresh(req: Request, res: Response) {
-    const result = await identityService.refresh(req.body.refreshToken);
+    const result = await identityService.refresh(req.body.refreshToken, contextOf(req));
     ok(res, result);
+  },
+
+  async logout(req: Request, res: Response) {
+    ok(res, await identityService.logout(req.body.refreshToken));
   },
 
   async listRegions(_req: Request, res: Response) {
