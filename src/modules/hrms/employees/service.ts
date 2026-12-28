@@ -1,4 +1,5 @@
 import { EmployeeLifecycleStatus, Prisma, UserStatus } from '@prisma/client';
+import { invalidateUser } from '../../../core/cache/authCache';
 import { prisma } from '../../../core/db/prisma';
 import { AuthUser } from '../../../core/middleware/types';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../../core/errors/AppError';
@@ -149,7 +150,7 @@ export const employeeService = {
     const exiting = input.lifecycleStatus === EmployeeLifecycleStatus.EXITED && employee.lifecycleStatus !== EmployeeLifecycleStatus.EXITED;
     const rejoining = input.lifecycleStatus && input.lifecycleStatus !== EmployeeLifecycleStatus.EXITED && employee.lifecycleStatus === EmployeeLifecycleStatus.EXITED;
 
-    return prisma.$transaction(async (tx) => {
+    const updated = await prisma.$transaction(async (tx) => {
       const data: Prisma.EmployeeUncheckedUpdateInput = { ...employeeData };
       if (exiting && !input.exitDate) data.exitDate = when;
       if (rejoining) data.exitDate = null;
@@ -167,6 +168,9 @@ export const employeeService = {
       await audit(tx, { entityType: 'Employee', entityId: employee.id, action: 'UPDATE', actor, to: Object.keys(input) });
       return tx.employee.findUniqueOrThrow({ where: { id: employee.id }, include: employeeInclude });
     });
+    // Exit / rejoin / transfer changed the login account: drop its cached auth check.
+    if (exiting || rejoining || transferring) await invalidateUser(employee.userId);
+    return updated;
   },
 
   // Self sees their own values masked; HR with manage scope sees them masked

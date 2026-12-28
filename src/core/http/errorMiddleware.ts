@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../errors/AppError';
+import { RateLimitedError } from '../errors/RateLimitedError';
 import { logger } from '../logger/logger';
 
 export function notFoundMiddleware(req: Request, res: Response) {
@@ -17,6 +18,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, _next
 
   if (err instanceof AppError) {
     if (err.statusCode >= 500) logger.error({ err }, err.message);
+    if (err instanceof RateLimitedError) res.setHeader('Retry-After', err.retryAfter);
     return res.status(err.statusCode).json({
       success: false,
       error: { code: err.code, message: err.message, details: err.details },

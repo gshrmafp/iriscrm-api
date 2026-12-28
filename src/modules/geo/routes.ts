@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { limits } from '../../core/rateLimit/rateLimit';
 import { asyncHandler } from '../../core/http/asyncHandler';
 import { requireAuth } from '../../core/middleware/requireAuth';
 import { validateQuery } from '../../core/middleware/validate';
@@ -29,6 +30,7 @@ export const geoRouter = Router();
 geoRouter.get(
   '/geo/reverse-geocode',
   requireAuth,
+  limits.geo,
   validateQuery(reverseGeocodeQuerySchema),
   asyncHandler(geoController.reverseGeocode),
 );
@@ -51,6 +53,7 @@ geoRouter.get(
 geoRouter.get(
   '/geo/forward-geocode',
   requireAuth,
+  limits.geo,
   validateQuery(forwardGeocodeQuerySchema),
   asyncHandler(geoController.forwardGeocode),
 );

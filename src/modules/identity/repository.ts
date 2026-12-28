@@ -1,5 +1,6 @@
 import { PermissionEffect, Prisma, Role, UserStatus } from '@prisma/client';
 import { prisma } from '../../core/db/prisma';
+import { invalidateOverrides, invalidateRegion, invalidateUser } from '../../core/cache/authCache';
 import { CreateUserInput, ListUsersQuery, UpdateUserInput } from './dto';
 
 export const identityRepository = {
@@ -95,7 +96,9 @@ export const identityRepository = {
     return prisma.userPermissionOverride.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } });
   },
 
-  upsertOverride(params: {
+  // Writes below clear the auth cache (core/cache/authCache.ts) so requireAuth and
+  // permission checks see the change on the very next request.
+  async upsertOverride(params: {
     userId: string;
     permissionKey: string;
     effect: PermissionEffect;
@@ -103,7 +106,7 @@ export const identityRepository = {
     reason?: string;
     expiresAt?: Date;
   }) {
-    return prisma.userPermissionOverride.upsert({
+    const row = await prisma.userPermissionOverride.upsert({
       where: { userId_permissionKey: { userId: params.userId, permissionKey: params.permissionKey } },
       create: params,
       update: {
@@ -113,12 +116,16 @@ export const identityRepository = {
         expiresAt: params.expiresAt,
       },
     });
+    await invalidateOverrides(params.userId);
+    return row;
   },
 
-  deleteOverride(userId: string, permissionKey: string) {
-    return prisma.userPermissionOverride.delete({
+  async deleteOverride(userId: string, permissionKey: string) {
+    const row = await prisma.userPermissionOverride.delete({
       where: { userId_permissionKey: { userId, permissionKey } },
     });
+    await invalidateOverrides(userId);
+    return row;
   },
 
   findRegionById(id: string) {
@@ -133,20 +140,28 @@ export const identityRepository = {
     return prisma.region.create({ data: input });
   },
 
-  updateRegion(id: string, data: { active: boolean }) {
-    return prisma.region.update({ where: { id }, data });
+  async updateRegion(id: string, data: { active: boolean }) {
+    const region = await prisma.region.update({ where: { id }, data });
+    await invalidateRegion(id);
+    return region;
   },
 
-  updateUserStatus(id: string, status: UserStatus) {
-    return prisma.user.update({ where: { id }, data: { status } });
+  async updateUserStatus(id: string, status: UserStatus) {
+    const user = await prisma.user.update({ where: { id }, data: { status } });
+    await invalidateUser(id);
+    return user;
   },
 
-  updateUser(id: string, data: UpdateUserInput) {
-    return prisma.user.update({ where: { id }, data });
+  async updateUser(id: string, data: UpdateUserInput) {
+    const user = await prisma.user.update({ where: { id }, data });
+    await invalidateUser(id);
+    return user;
   },
 
-  updateUserPassword(id: string, passwordHash: string) {
-    return prisma.user.update({ where: { id }, data: { passwordHash } });
+  async updateUserPassword(id: string, passwordHash: string) {
+    const user = await prisma.user.update({ where: { id }, data: { passwordHash } });
+    await invalidateUser(id);
+    return user;
   },
 };
 

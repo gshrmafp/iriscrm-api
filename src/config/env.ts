@@ -27,6 +27,16 @@ const envSchema = z.object({
   ATTENDANCE_REGULARIZE_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
   // Background jobs (attendance close-out, reminders, selfie purge). Never run in tests.
   JOBS_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  // Redis (self-hosted Valkey/Redis). Unset = no Redis: rate limits fall back to
+  // per-process memory and the auth cache is off. The app never needs Redis to run.
+  REDIS_URL: z.string().optional(),
+  REDIS_KEY_PREFIX: z.string().default('iris:'),
+  // API rate limiting and login lockout. Tests turn it off (tests/setupEnv.ts).
+  RATE_LIMIT_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  // How long requireAuth may trust a cached user/session check. Sign-outs and
+  // account changes clear the cache immediately, so this only bounds staleness
+  // for changes made outside the API (e.g. direct SQL).
+  AUTH_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(30),
 });
 
 const parsed = envSchema.safeParse(process.env);

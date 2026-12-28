@@ -6,6 +6,7 @@ import { prisma } from '../db/prisma';
 import { AccountInactiveError, RegionInactiveError, UnauthorizedError } from '../errors/AppError';
 import { CROSS_REGION_ROLES } from '../../config/permissions';
 import { SessionEndedError } from '../errors/SessionEndedError';
+import { authCache, CachedUser } from '../cache/authCache';
 import { asyncHandler } from '../http/asyncHandler';
 import './types';
 
@@ -14,6 +15,32 @@ export interface AccessTokenPayload {
   role: Role;
   regionId: string;
   sid?: string;
+}
+
+async function loadUser(id: string): Promise<CachedUser | null> {
+  const cached = await authCache.getUser(id);
+  if (cached) return cached;
+  const u = await prisma.user.findUnique({ where: { id }, select: { status: true, regionId: true } });
+  if (u) await authCache.setUser(id, u);
+  return u;
+}
+
+async function regionActive(regionId: string): Promise<boolean> {
+  const cached = await authCache.getRegionActive(regionId);
+  if (cached !== null) return cached;
+  const r = await prisma.region.findUnique({ where: { id: regionId }, select: { active: true } });
+  const active = !!r?.active;
+  await authCache.setRegionActive(regionId, active);
+  return active;
+}
+
+async function sessionEnded(sid: string, userId: string): Promise<boolean> {
+  const cached = await authCache.getSessionEnded(sid);
+  if (cached !== null) return cached;
+  const s = await prisma.userSession.findUnique({ where: { id: sid }, select: { endedAt: true, userId: true } });
+  const ended = !s || !!s.endedAt || s.userId !== userId;
+  await authCache.setSessionEnded(sid, ended);
+  return ended;
 }
 
 // Re-checks the user's live status and their region's active flag against
@@ -39,25 +66,20 @@ export const requireAuth = asyncHandler(async (req: Request, _res: Response, nex
     throw new UnauthorizedError('Invalid or expired token');
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: payload.sub },
-    select: {
-      status: true,
-      region: { select: { active: true } },
-      // A device signed out by an admin (or the user) stops on its next request.
-      ...(payload.sid ? { sessions: { where: { id: payload.sid }, select: { endedAt: true } } } : {}),
-    },
-  });
+  // Cached in Redis for a few seconds when available (core/cache/authCache.ts);
+  // every sign-out / status / region change clears its entry, so this stays a
+  // live check — just without 1 DB query per request.
+  const user = await loadUser(payload.sub);
   if (!user || user.status !== 'ACTIVE') {
     throw new AccountInactiveError();
   }
-  if (!user.region?.active && !CROSS_REGION_ROLES.includes(payload.role)) {
+  if (!CROSS_REGION_ROLES.includes(payload.role) && !(await regionActive(user.regionId))) {
     throw new RegionInactiveError();
   }
 
-  if (payload.sid) {
-    const session = (user as { sessions?: { endedAt: Date | null }[] }).sessions?.[0];
-    if (!session || session.endedAt) throw new SessionEndedError();
+  // A device signed out by an admin (or the user) stops on its next request.
+  if (payload.sid && (await sessionEnded(payload.sid, payload.sub))) {
+    throw new SessionEndedError();
   }
 
   req.user = { id: payload.sub, role: payload.role, regionId: payload.regionId, sid: payload.sid };

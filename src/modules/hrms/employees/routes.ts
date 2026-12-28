@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { limits } from '../../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { asyncHandler } from '../../../core/http/asyncHandler';
 import { requireAuth } from '../../../core/middleware/requireAuth';
@@ -209,7 +210,7 @@ employeeRouter.get('/hrms/employees/:id/history', ...view, asyncHandler(employee
  *       201: { description: Created }
  */
 employeeRouter.get('/hrms/employees/:id/documents', ...view, asyncHandler(employeeController.listDocuments));
-employeeRouter.post('/hrms/employees/:id/documents', ...view, upload.single('file'), asyncHandler(employeeController.uploadDocument));
+employeeRouter.post('/hrms/employees/:id/documents', ...view, limits.heavy, upload.single('file'), asyncHandler(employeeController.uploadDocument));
 
 /**
  * @openapi

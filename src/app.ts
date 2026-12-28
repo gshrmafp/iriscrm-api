@@ -21,6 +21,8 @@ import { picklistRouter } from './modules/picklists/routes';
 import { geoRouter } from './modules/geo/routes';
 import { hrmsRouter } from './modules/hrms/routes';
 import { brandingRouter } from './modules/branding/routes';
+import { redisStatus } from './core/redis/client';
+import { limits } from './core/rateLimit/rateLimit';
 
 export function createApp() {
   const app = express();
@@ -33,12 +35,16 @@ export function createApp() {
   app.use(pinoHttp({ logger }));
 
   app.get('/', (_req, res) => res.type('html').send(renderStatusPage()));
-  app.get('/health', (_req, res) => res.json({ success: true, data: { status: 'ok' } }));
+  // Redis being down is reported but isn't unhealthy: the API works without it.
+  app.get('/health', (_req, res) => res.json({ success: true, data: { status: 'ok', redis: redisStatus() } }));
 
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.get('/api-docs.json', (_req, res) => res.json(swaggerSpec));
 
   const v1 = express.Router();
+  // Every API call: 300/min per signed-in user, 120/min per anonymous IP.
+  // Tighter per-route limits (login, uploads, exports, geocoding) sit on the routes.
+  v1.use(limits.api);
   v1.use(identityRouter);
   v1.use(sessionRouter);
   v1.use(catalogRouter);

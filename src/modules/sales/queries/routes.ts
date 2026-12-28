@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { limits, onlyCsv } from '../../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { asyncHandler } from '../../../core/http/asyncHandler';
 import { requireAuth } from '../../../core/middleware/requireAuth';
@@ -41,6 +42,7 @@ salesQueryRouter.get(
   '/sales-queries/reports',
   requireAuth,
   requirePermission(PERMISSIONS.SALES_REPORT_EXPORT),
+  onlyCsv(limits.heavy),
   validateQuery(reportQuerySchema),
   asyncHandler(salesQueryController.runReport),
 );
@@ -144,6 +146,7 @@ salesQueryRouter.post(
   '/sales-queries/:id/attachments',
   requireAuth,
   requirePermission(PERMISSIONS.SALES_QUERY_ATTACHMENT_UPLOAD),
+  limits.heavy,
   upload.single('file'),
   asyncHandler(salesQueryController.uploadAttachment),
 );

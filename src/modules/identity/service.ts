@@ -8,6 +8,7 @@ import { AuthUser } from '../../core/middleware/types';
 import { generateId } from '../../core/utils/idGenerator';
 import { ROLE_DEFAULT_PERMISSIONS, CROSS_REGION_ROLES, PERMISSIONS } from '../../config/permissions';
 import { identityRepository } from './repository';
+import { loginGuard } from './loginGuard';
 import { RequestContext, assertLegacyTokenAllowed, endSession, startSession, touchSession } from './sessions';
 import {
   ChangePasswordInput,
@@ -56,11 +57,15 @@ interface RefreshPayload {
 
 export const identityService = {
   async login(input: LoginInput, ctx: RequestContext = {}) {
-    const user = await identityRepository.findUserByEmail(input.email);
-    if (!user || user.status !== 'ACTIVE') throw new UnauthorizedError('Invalid credentials');
+    await loginGuard.assertNotLocked(input.email, ctx.ip);
 
-    const passwordOk = await argon2.verify(user.passwordHash, input.password);
-    if (!passwordOk) throw new UnauthorizedError('Invalid credentials');
+    const user = await identityRepository.findUserByEmail(input.email);
+    const passwordOk = !!user && user.status === 'ACTIVE' && (await argon2.verify(user.passwordHash, input.password));
+    if (!user || !passwordOk) {
+      await loginGuard.recordFailure(input.email, ctx.ip);
+      throw new UnauthorizedError('Invalid credentials');
+    }
+    await loginGuard.recordSuccess(input.email);
 
     const session = await startSession(user.id, input.device, ctx);
     return {
@@ -107,8 +112,12 @@ export const identityService = {
     const user = await identityRepository.findUserById(actorId);
     if (!user) throw new NotFoundError('User not found');
 
+    await loginGuard.assertChangePasswordAllowed(actorId);
     const passwordOk = await argon2.verify(user.passwordHash, input.currentPassword);
-    if (!passwordOk) throw new UnauthorizedError('Current password is incorrect');
+    if (!passwordOk) {
+      await loginGuard.recordChangePasswordFailure(actorId);
+      throw new UnauthorizedError('Current password is incorrect');
+    }
 
     const newHash = await argon2.hash(input.newPassword);
     await identityRepository.updateUserPassword(actorId, newHash);
@@ -280,6 +289,8 @@ export const identityService = {
 
     const newHash = await argon2.hash(input.newPassword);
     await identityRepository.updateUserPassword(targetUserId, newHash);
+    // The admin reset is also the way to lift a failed-sign-in lockout.
+    await loginGuard.clear(target.email);
     return { message: 'Password updated successfully' };
   },
 

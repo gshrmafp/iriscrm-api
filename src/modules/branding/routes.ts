@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response, Router } from 'express';
+import { limits } from '../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { asyncHandler } from '../../core/http/asyncHandler';
 import { ok } from '../../core/http/response';
@@ -120,6 +121,7 @@ brandingRouter.get(
 brandingRouter.post(
   '/branding/logo',
   ...manage,
+  limits.heavy,
   receiveLogo,
   asyncHandler(async (req, res) => ok(res, await brandingService.uploadLogo(req.file, actor(req)))),
 );

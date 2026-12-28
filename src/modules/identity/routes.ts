@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { limits } from '../../core/rateLimit/rateLimit';
 import { asyncHandler } from '../../core/http/asyncHandler';
 import { requireAuth } from '../../core/middleware/requireAuth';
 import { requirePermission } from '../../core/middleware/requirePermission';
@@ -111,7 +112,7 @@ identityRouter.patch(
  *       200: { description: OK }
  *       401: { description: Invalid credentials }
  */
-identityRouter.post('/auth/login', validateBody(loginSchema), asyncHandler(identityController.login));
+identityRouter.post('/auth/login', limits.login, validateBody(loginSchema), asyncHandler(identityController.login));
 
 /**
  * @openapi
@@ -205,7 +206,7 @@ identityRouter.post(
  *     responses:
  *       200: { description: OK }
  */
-identityRouter.post('/auth/refresh', validateBody(refreshSchema), asyncHandler(identityController.refresh));
+identityRouter.post('/auth/refresh', limits.refresh, validateBody(refreshSchema), asyncHandler(identityController.refresh));
 
 /**
  * @openapi

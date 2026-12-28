@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { limits, onlyCsv } from '../../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { z } from 'zod';
 import { asyncHandler } from '../../../core/http/asyncHandler';
@@ -184,6 +185,7 @@ leaveRouter.post('/hrms/leave/preview', ...self, validateBody(previewSchema), as
 leaveRouter.post(
   '/hrms/leave/requests',
   ...self,
+  limits.heavy,
   receiveAttachment,
   validateBody(applySchema),
   asyncHandler(async (req, res) => ok(res, await apply(actorOf(req), req.body, req.file), 201)),
@@ -191,6 +193,7 @@ leaveRouter.post(
 leaveRouter.get(
   '/hrms/leave/requests',
   ...manage,
+  onlyCsv(limits.heavy),
   validateQuery(listQuery),
   asyncHandler(async (req, res) => {
     const q = req.query as unknown as z.infer<typeof listQuery>;
@@ -353,7 +356,7 @@ leaveRouter.get(
 );
 leaveRouter.get('/hrms/leave/holidays/upcoming', ...self, asyncHandler(async (req, res) => ok(res, await upcomingHolidays(actorOf(req)))));
 leaveRouter.post('/hrms/leave/holidays', ...holidays, validateBody(holidaySchema), asyncHandler(async (req, res) => ok(res, await createHoliday(actorOf(req), req.body), 201)));
-leaveRouter.post('/hrms/leave/holidays/import', ...holidays, validateBody(holidayImportSchema), asyncHandler(async (req, res) => ok(res, await importHolidays(actorOf(req), req.body))));
+leaveRouter.post('/hrms/leave/holidays/import', ...holidays, limits.heavy, validateBody(holidayImportSchema), asyncHandler(async (req, res) => ok(res, await importHolidays(actorOf(req), req.body))));
 leaveRouter.patch('/hrms/leave/holidays/:id', ...holidays, validateBody(holidayUpdateSchema), asyncHandler(async (req, res) => ok(res, await updateHoliday(actorOf(req), param(req), req.body))));
 leaveRouter.delete('/hrms/leave/holidays/:id', ...holidays, asyncHandler(async (req, res) => ok(res, await deleteHoliday(actorOf(req), param(req)))));
 
@@ -381,6 +384,7 @@ leaveRouter.post('/hrms/leave/employees/:userId/adjust', ...manage, validateBody
 leaveRouter.get(
   '/hrms/leave/balances',
   ...manage,
+  onlyCsv(limits.heavy),
   validateQuery(reportQuery),
   asyncHandler(async (req, res) => {
     const q = req.query as unknown as z.infer<typeof reportQuery>;
@@ -391,6 +395,7 @@ leaveRouter.get(
 leaveRouter.get(
   '/hrms/leave/balances/opening',
   ...manage,
+  onlyCsv(limits.heavy),
   validateQuery(reportQuery),
   asyncHandler(async (req, res) => {
     const q = req.query as unknown as z.infer<typeof reportQuery>;
@@ -398,7 +403,7 @@ leaveRouter.get(
     ok(res, await openingBalances(actorOf(req), q));
   }),
 );
-leaveRouter.post('/hrms/leave/balances/import', ...manage, validateBody(openingImportSchema), asyncHandler(async (req, res) => ok(res, await importOpeningBalances(actorOf(req), req.body))));
+leaveRouter.post('/hrms/leave/balances/import', ...manage, limits.heavy, validateBody(openingImportSchema), asyncHandler(async (req, res) => ok(res, await importOpeningBalances(actorOf(req), req.body))));
 leaveRouter.post(
   '/hrms/leave/accrual/run',
   ...manage,

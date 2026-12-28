@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { limits } from '../../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { z } from 'zod';
 import { AttendanceStatus, PunchType } from '@prisma/client';
@@ -296,6 +297,7 @@ attendanceRouter.get(
 attendanceRouter.get(
   '/hrms/attendance/export.csv',
   ...team,
+  limits.heavy,
   validateQuery(exportQuery),
   asyncHandler(async (req: Request, res: Response) => {
     const q = req.query as unknown as z.infer<typeof exportQuery>;

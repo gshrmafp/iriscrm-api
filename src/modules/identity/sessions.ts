@@ -1,4 +1,5 @@
 import { Request, Router } from 'express';
+import { markSessionsEnded } from '../../core/cache/authCache';
 import { z } from 'zod';
 import { DevicePlatform, Prisma, SessionEndReason, UserSession } from '@prisma/client';
 import { env } from '../../config/env';
@@ -74,10 +75,7 @@ export async function startSession(userId: string, device: DeviceInput, ctx: Req
   const deviceId = device?.id || null;
   // Logging in again on the same device closes the earlier session there.
   if (deviceId) {
-    await prisma.userSession.updateMany({
-      where: { userId, deviceId, endedAt: null },
-      data: { endedAt: new Date(), endReason: SessionEndReason.REPLACED },
-    });
+    await endSessionsWhere({ userId, deviceId }, SessionEndReason.REPLACED);
   }
   return prisma.userSession.create({
     data: {
@@ -127,7 +125,21 @@ export async function assertLegacyTokenAllowed(userId: string, issuedAtSec: numb
 
 export async function endSession(sid: string, reason: SessionEndReason, endedById?: string) {
   const res = await prisma.userSession.updateMany({ where: { id: sid, endedAt: null }, data: { endedAt: new Date(), endReason: reason, endedById: endedById ?? null } });
+  await markSessionsEnded([sid]);
   return res.count > 0;
+}
+
+/** Ends every open session matching `where`, and marks each one ended in the auth cache. */
+async function endSessionsWhere(where: Prisma.UserSessionWhereInput, reason: SessionEndReason, endedById?: string) {
+  const open = await prisma.userSession.findMany({ where: { ...where, endedAt: null }, select: { id: true } });
+  if (open.length === 0) return 0;
+  const ids = open.map((s) => s.id);
+  const res = await prisma.userSession.updateMany({
+    where: { id: { in: ids }, endedAt: null },
+    data: { endedAt: new Date(), endReason: reason, endedById: endedById ?? null },
+  });
+  await markSessionsEnded(ids);
+  return res.count;
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
@@ -197,11 +209,12 @@ async function signOutMine(actor: AuthUser, sid: string) {
 }
 
 async function signOutMyOthers(actor: AuthUser) {
-  const res = await prisma.userSession.updateMany({
-    where: { userId: actor.id, endedAt: null, ...(actor.sid ? { id: { not: actor.sid } } : {}) },
-    data: { endedAt: new Date(), endReason: SessionEndReason.SIGNED_OUT_BY_USER, endedById: actor.id },
-  });
-  return { signedOut: res.count };
+  const signedOut = await endSessionsWhere(
+    { userId: actor.id, ...(actor.sid ? { id: { not: actor.sid } } : {}) },
+    SessionEndReason.SIGNED_OUT_BY_USER,
+    actor.id,
+  );
+  return { signedOut };
 }
 
 // ── Admin ───────────────────────────────────────────────────────────────────
@@ -232,12 +245,9 @@ async function adminSignOut(actor: AuthUser, userId: string, sid: string) {
 
 async function adminSignOutAll(actor: AuthUser, userId: string) {
   const user = await targetUser(actor, userId);
-  const res = await prisma.userSession.updateMany({
-    where: { userId, endedAt: null },
-    data: { endedAt: new Date(), endReason: SessionEndReason.SIGNED_OUT_BY_ADMIN, endedById: actor.id },
-  });
-  await audit(prisma, { entityType: 'UserSession', entityId: user.id, action: 'SIGN_OUT_ALL', actor, to: { userId: user.id, count: res.count } });
-  return { signedOut: res.count };
+  const count = await endSessionsWhere({ userId }, SessionEndReason.SIGNED_OUT_BY_ADMIN, actor.id);
+  await audit(prisma, { entityType: 'UserSession', entityId: user.id, action: 'SIGN_OUT_ALL', actor, to: { userId: user.id, count } });
+  return { signedOut: count };
 }
 
 export const activityQuery = z.object({
