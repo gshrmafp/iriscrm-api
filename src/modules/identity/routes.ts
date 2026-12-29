@@ -243,7 +243,7 @@ identityRouter.post('/auth/logout', validateBody(logoutSchema), asyncHandler(ide
  *               password: { type: string, example: "Password123!" }
  *               role:
  *                 type: string
- *                 enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN]
+ *                 enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN, SITE_TEAM, COORDINATOR, ACCOUNTS]
  *                 example: "SALES_EXECUTIVE"
  *               regionId: { type: string }
  *               reportingToId: { type: string }
@@ -268,7 +268,7 @@ identityRouter.post('/auth/logout', validateBody(logoutSchema), asyncHandler(ide
  *         schema: { type: string, enum: [asc, desc], default: desc }
  *       - in: query
  *         name: role
- *         schema: { type: string, enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN] }
+ *         schema: { type: string, enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN, SITE_TEAM, COORDINATOR, ACCOUNTS] }
  *       - in: query
  *         name: regionId
  *         schema: { type: string }
@@ -514,7 +514,7 @@ identityRouter.post(
  *               email: { type: string }
  *               role:
  *                 type: string
- *                 enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN]
+ *                 enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN, SITE_TEAM, COORDINATOR, ACCOUNTS]
  *               regionId: { type: string }
  *               reportingToId: { type: string, nullable: true }
  *     responses:

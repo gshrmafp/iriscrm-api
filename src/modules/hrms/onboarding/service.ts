@@ -7,7 +7,8 @@ import { generateId } from '../../../core/utils/idGenerator';
 import { audit } from '../_shared/audit';
 import { reportingTreeUserIds, resolveHrManageScope, scopeIncludes } from '../_shared/scope';
 import { employeeInclude } from '../employees/repository';
-import { employeeService } from '../employees/service';
+import { displayName, employeeService } from '../employees/service';
+import { encryptField } from '../_shared/crypto';
 import {
   AddOnboardingTaskInput,
   OnboardEmployeeInput,
@@ -38,6 +39,42 @@ export const onboardingService = {
     }
     if (PRIVILEGED_ROLES.includes(input.role) && manageScope.kind !== 'all') {
       throw new ForbiddenError('Only a Super Admin can assign this role');
+    }
+
+    const firstName = (input.firstName ?? input.name)!.trim();
+    const lastName = input.firstName ? input.lastName ?? null : null;
+    const fullName = input.firstName ? displayName(firstName, lastName) : input.name!.trim();
+
+    // Extra hierarchy lines, shift, bank, groups and work must all exist (and be usable).
+    for (const [field, label] of [
+      ['alternateManagerId', 'Alternate manager'],
+      ['coordinatorId', 'Coordinator'],
+      ['accountsManagerId', 'Accounts manager'],
+    ] as const) {
+      const id = input[field];
+      if (!id) continue;
+      const person = await prisma.user.findUnique({ where: { id }, select: { status: true } });
+      if (!person || person.status !== UserStatus.ACTIVE) throw new BadRequestError(`${label} not found or inactive`);
+    }
+    if (input.shiftId) {
+      const shift = await prisma.shift.findUnique({ where: { id: input.shiftId } });
+      if (!shift || !shift.active) throw new BadRequestError('Shift not found');
+    }
+    if (input.bankId) {
+      const bank = await prisma.bank.findUnique({ where: { id: input.bankId } });
+      if (!bank || !bank.active) throw new BadRequestError('Bank not found');
+    }
+    const groupIds = [...new Set(input.groupIds)];
+    if (groupIds.length && (await prisma.employeeGroup.count({ where: { id: { in: groupIds }, active: true } })) !== groupIds.length) {
+      throw new BadRequestError('One of the groups was not found');
+    }
+    const projectIds = [...new Set(input.projectIds)];
+    const amcIds = [...new Set(input.amcContractIds)];
+    if (projectIds.length && (await prisma.project.count({ where: { id: { in: projectIds }, regionId: input.regionId } })) !== projectIds.length) {
+      throw new BadRequestError('One of the projects was not found in this branch');
+    }
+    if (amcIds.length && (await prisma.amcContract.count({ where: { id: { in: amcIds }, regionId: input.regionId } })) !== amcIds.length) {
+      throw new BadRequestError('One of the AMC contracts was not found in this branch');
     }
 
     const [region, existing, manager, designation, department, template] = await Promise.all([
@@ -71,18 +108,34 @@ export const onboardingService = {
       const user = await tx.user.create({
         data: {
           id: userId,
-          name: input.name,
+          name: fullName,
+          firstName,
+          lastName,
           email: input.email,
           passwordHash,
           role: input.role,
           regionId: input.regionId,
           reportingToId: input.reportingToId ?? null,
+          status: input.accountStatus,
           employee: {
             create: {
               phone: input.phone ?? null,
               personalEmail: input.personalEmail ?? null,
               dateOfBirth: input.dateOfBirth ?? null,
               gender: input.gender ?? null,
+              maritalStatus: input.maritalStatus ?? null,
+              currentAddress: input.currentAddress ?? null,
+              currentCity: input.currentCity ?? null,
+              currentState: input.currentState ?? null,
+              currentPincode: input.currentPincode ?? null,
+              permanentAddress: input.permanentAddress ?? null,
+              permanentCity: input.permanentCity ?? null,
+              permanentState: input.permanentState ?? null,
+              permanentPincode: input.permanentPincode ?? null,
+              alternateManagerId: input.alternateManagerId ?? null,
+              coordinatorId: input.coordinatorId ?? null,
+              accountsManagerId: input.accountsManagerId ?? null,
+              weeklyOffsOverride: input.weeklyOffsOverride ?? [],
               designationId: input.designationId ?? null,
               departmentId: input.departmentId ?? null,
               employmentType: input.employmentType,
@@ -110,6 +163,31 @@ export const onboardingService = {
         include: { employee: true },
       });
       const employeeId = user.employee!.id;
+
+      if (input.shiftId) {
+        await tx.shiftAssignment.create({ data: { employeeId, shiftId: input.shiftId, effectiveFrom: input.joiningDate, createdById: actor.id } });
+      }
+      if (groupIds.length) await tx.employeeGroupMember.createMany({ data: groupIds.map((groupId) => ({ groupId, employeeId })) });
+      if (projectIds.length) await tx.projectMember.createMany({ data: projectIds.map((projectId) => ({ projectId, employeeId, createdById: actor.id })) });
+      if (amcIds.length) await tx.amcMember.createMany({ data: amcIds.map((amcContractId) => ({ amcContractId, employeeId, createdById: actor.id })) });
+
+      const bank = input.bankId ? await tx.bank.findUnique({ where: { id: input.bankId } }) : null;
+      const hasStatutory = !!(bank || input.accountHolderName || input.bankAccount || input.ifsc || input.pan || input.aadhaar);
+      if (hasStatutory) {
+        await tx.employeeStatutory.create({
+          data: {
+            employeeId,
+            bankId: bank?.id ?? null,
+            bankName: bank?.name ?? null,
+            accountHolderName: input.accountHolderName ?? null,
+            ifsc: input.ifsc ?? null,
+            bankAccountEnc: input.bankAccount ? encryptField(input.bankAccount) : null,
+            panEnc: input.pan ? encryptField(input.pan) : null,
+            aadhaarEnc: input.aadhaar ? encryptField(input.aadhaar) : null,
+            updatedById: actor.id,
+          },
+        });
+      }
       await tx.employeeLifecycleEvent.create({
         data: {
           employeeId,
@@ -127,7 +205,15 @@ export const onboardingService = {
         action: 'ONBOARD',
         actor,
         // Never log the password; record what was set up instead.
-        to: { userId, role: input.role, regionId: input.regionId, templateId: input.templateId ?? null },
+        to: {
+          userId,
+          role: input.role,
+          regionId: input.regionId,
+          templateId: input.templateId ?? null,
+          shiftId: input.shiftId ?? null,
+          groups: groupIds.length,
+          statutory: hasStatutory, // never the values
+        },
       });
       return tx.employee.findUniqueOrThrow({ where: { id: employeeId }, include: employeeInclude });
     });

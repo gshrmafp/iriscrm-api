@@ -33,7 +33,7 @@ export const decideSchema = z.object({ remark: z.string().trim().max(500).option
 export const inboxQuerySchema = z.object({ status: z.enum(['PENDING', 'ALL']).default('PENDING') });
 
 const include = {
-  employee: { select: { id: true, userId: true, user: { select: { name: true, regionId: true } } } },
+  employee: { select: { id: true, userId: true, alternateManagerId: true, user: { select: { name: true, regionId: true } } } },
 } as const;
 
 async function withPeople<T extends { approverUserId: string | null; decidedById: string | null }>(rows: T[]) {
@@ -97,7 +97,9 @@ async function decide(actor: AuthUser, id: string, approve: boolean, remark?: st
   const request = await prisma.regularizationRequest.findUnique({ where: { id }, include });
   if (!request) throw new NotFoundError('Request not found');
   if (request.employee.userId === actor.id) throw new ForbiddenError('You cannot decide your own request');
-  const isApprover = request.approverUserId === actor.id;
+  // The alternate reporting manager may act wherever the reporting manager could.
+  const isApprover =
+    request.approverUserId === actor.id || (!!request.approverUserId && request.employee.alternateManagerId === actor.id);
   if (!isApprover) {
     if (!(await canManage(actor))) throw new ForbiddenError('You are not the approver for this request');
     assertRegionAllowed(actor, request.employee.user.regionId);
@@ -238,7 +240,9 @@ regularizationRouter.get(
     const actor = actorOf(req);
     const { status } = req.query as z.infer<typeof inboxQuerySchema>;
     const scope = adminRegionFilter(actor);
-    const mine: Prisma.RegularizationRequestWhereInput = { approverUserId: actor.id };
+    const mine: Prisma.RegularizationRequestWhereInput = {
+      OR: [{ approverUserId: actor.id }, { approverUserId: { not: null }, employee: { alternateManagerId: actor.id } }],
+    };
     const where: Prisma.RegularizationRequestWhereInput = {
       ...(status === 'PENDING' ? { status: RegularizationStatus.PENDING } : {}),
       employee: { userId: { not: actor.id } },

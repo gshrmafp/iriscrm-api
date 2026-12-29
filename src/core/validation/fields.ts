@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
   LIMITS, MESSAGES, PATTERNS,
   amountProblem, digitsOnly, isAadhaar, isValidDob, normalizeMobile, normalizePf,
-  passwordProblem, upperNoSpace,
+  isIndianState, passwordProblem, upperNoSpace,
 } from './patterns';
 
 const isBlank = (v: unknown) => v === undefined || (typeof v === 'string' && v.trim() === '');
@@ -102,3 +102,20 @@ export const endNotBefore =
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: MESSAGES.dateRange, path: [endKey] });
     }
   };
+
+/** Surname: like personName but a single initial ("Ravi K") is fine. */
+export const lastName = () =>
+  z.string({ required_error: MESSAGES.required })
+    .trim()
+    .min(1, MESSAGES.personName)
+    .max(LIMITS.personName.max, MESSAGES.personName)
+    .regex(PATTERNS.personName, MESSAGES.personName);
+
+/** One of INDIAN_STATES (exact spelling, as offered in the dropdowns). */
+export const indianState = () => z.string().trim().refine(isIndianState, 'Choose a state from the list');
+
+/** Days of the week, 0 = Sunday … 6 = Saturday, no repeats. */
+export const weekdays = () =>
+  z.array(z.coerce.number().int().min(0).max(6))
+    .max(7)
+    .transform((days) => [...new Set(days)].sort((a, b) => a - b));

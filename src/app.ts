@@ -21,7 +21,10 @@ import { picklistRouter } from './modules/picklists/routes';
 import { geoRouter } from './modules/geo/routes';
 import { hrmsRouter } from './modules/hrms/routes';
 import { brandingRouter } from './modules/branding/routes';
+import { filesRouter } from './modules/files/routes';
+import { mastersRouter } from './modules/masters/routes';
 import { redisStatus } from './core/redis/client';
+import { storageStatus } from './core/storage';
 import { limits } from './core/rateLimit/rateLimit';
 
 export function createApp() {
@@ -36,7 +39,9 @@ export function createApp() {
 
   app.get('/', (_req, res) => res.type('html').send(renderStatusPage()));
   // Redis being down is reported but isn't unhealthy: the API works without it.
-  app.get('/health', (_req, res) => res.json({ success: true, data: { status: 'ok', redis: redisStatus() } }));
+  app.get('/health', async (_req, res) => {
+    res.json({ success: true, data: { status: 'ok', redis: redisStatus(), storage: await storageStatus() } });
+  });
 
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
   app.get('/api-docs.json', (_req, res) => res.json(swaggerSpec));
@@ -59,6 +64,8 @@ export function createApp() {
   v1.use(geoRouter);
   v1.use(hrmsRouter);
   v1.use(brandingRouter);
+  v1.use(filesRouter);
+  v1.use(mastersRouter);
   app.use('/api/v1', v1);
 
   app.use(notFoundMiddleware);

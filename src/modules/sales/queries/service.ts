@@ -517,7 +517,7 @@ export const queryService = {
     const attachment = await queryRepository.findAttachmentById(attachmentId);
     if (!attachment || attachment.queryId !== queryId)
       throw new NotFoundError("Attachment not found");
-    return { attachment, filePath: storage.getFilePath(attachment.storageKey) };
+    return { attachment };
   },
 
   // ---------- Follow-ups ----------

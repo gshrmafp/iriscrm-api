@@ -4,7 +4,7 @@ import { AuthUser } from '../../../core/middleware/types';
 import { CROSS_REGION_ROLES, PERMISSIONS } from '../../../config/permissions';
 import { getEffectivePermissions } from '../../../core/rbac/effectivePermissions';
 import { addDays, isoDate } from '../_shared/time';
-import { Db, isWeeklyOff, toNumber } from '../attendance/common';
+import { Db, isWeeklyOff, toNumber, weeklyOffOverrideOf, withWeeklyOffOverride } from '../attendance/common';
 import { LIVE_STATUSES, NonWorkingReason, PENDING_STATUSES, tracksBalance } from './calc';
 
 export const num = (v: Prisma.Decimal | number | null | undefined) => toNumber(v) ?? 0;
@@ -29,7 +29,7 @@ export const yearRange = (year: number) => ({ start: new Date(Date.UTC(year, 0, 
 // ── Shifts and holidays for a date range (a handful of queries, not one per day)
 
 export async function shiftResolverFor(db: Db, employeeId: string, regionId: string, from: Date, to: Date) {
-  const [assignments, region, orgDefault] = await Promise.all([
+  const [assignments, region, orgDefault, override] = await Promise.all([
     db.shiftAssignment.findMany({
       where: { employeeId, effectiveFrom: { lte: to }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: from } }], shift: { active: true } },
       include: { shift: true },
@@ -37,10 +37,14 @@ export async function shiftResolverFor(db: Db, employeeId: string, regionId: str
     }),
     db.region.findUnique({ where: { id: regionId }, include: { defaultShift: true } }),
     db.shift.findFirst({ where: { isOrgDefault: true, active: true } }),
+    weeklyOffOverrideOf(db, employeeId),
   ]);
   const fallback = region?.defaultShift?.active ? region.defaultShift : orgDefault;
   return (date: Date): Shift | null =>
-    assignments.find((a) => a.effectiveFrom <= date && (!a.effectiveTo || a.effectiveTo >= date))?.shift ?? fallback ?? null;
+    withWeeklyOffOverride(
+      assignments.find((a) => a.effectiveFrom <= date && (!a.effectiveTo || a.effectiveTo >= date))?.shift ?? fallback ?? null,
+      override,
+    );
 }
 
 export async function holidaysBetween(db: Db, regionId: string, from: Date, to: Date) {
@@ -164,6 +168,17 @@ export async function hrApproversFor(regionId: string) {
 export async function activeManagerOf(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { reportingTo: { select: { id: true, status: true } } } });
   return user?.reportingTo?.status === UserStatus.ACTIVE ? user.reportingTo.id : null;
+}
+
+// The alternate reporting manager can act on the manager step too (e.g. while
+// the reporting manager is away). Null when unset, inactive, or the person themself.
+export async function activeAlternateManagerOf(userId: string) {
+  const employee = await prisma.employee.findUnique({
+    where: { userId },
+    select: { alternateManager: { select: { id: true, status: true } } },
+  });
+  const alt = employee?.alternateManager;
+  return alt && alt.status === UserStatus.ACTIVE && alt.id !== userId ? alt.id : null;
 }
 
 export const dateList = (from: Date, to: Date) => {

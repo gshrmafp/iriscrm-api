@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { limits } from '../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { asyncHandler } from '../../core/http/asyncHandler';
+import { sendStoredFile } from '../../core/storage';
 import { ok } from '../../core/http/response';
 import { BadRequestError } from '../../core/errors/AppError';
 import { requireAuth } from '../../core/middleware/requireAuth';
@@ -114,8 +115,7 @@ brandingRouter.get(
     // CORP (same-origin) would block the <img>.
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
-    res.type(file.mimeType);
-    res.sendFile(file.path);
+    await sendStoredFile(res, file.storageKey, { mimeType: file.mimeType });
   }),
 );
 brandingRouter.post(

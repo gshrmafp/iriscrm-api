@@ -11,7 +11,7 @@ import { requirePermission } from '../../../core/middleware/requirePermission';
 import { validateBody, validateQuery } from '../../../core/middleware/validate';
 import { BadRequestError, NotFoundError } from '../../../core/errors/AppError';
 import { PERMISSIONS } from '../../../config/permissions';
-import { storage } from '../../../core/storage';
+import { sendStoredFile } from '../../../core/storage';
 import { audit } from '../_shared/audit';
 import { addDays, todayInHrTimezone } from '../_shared/time';
 import { recomputeDay } from './compute';
@@ -190,8 +190,7 @@ attendanceRouter.get(
   ...self,
   asyncHandler(async (req: Request, res: Response) => {
     const key = await selfieFor(actorOf(req), req.params.id);
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-    res.sendFile(storage.getFilePath(key));
+    await sendStoredFile(res, key, { mimeType: key.endsWith('.webp') ? 'image/webp' : 'image/jpeg', cacheControl: 'private, max-age=3600' });
   }),
 );
 

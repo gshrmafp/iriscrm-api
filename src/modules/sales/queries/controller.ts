@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { ok } from "../../../core/http/response";
+import { sendStoredFile } from "../../../core/storage";
 import {
   BadRequestError,
   UnauthorizedError,
@@ -146,17 +147,16 @@ export const salesQueryController = {
 
   async downloadAttachment(req: Request, res: Response) {
     if (!req.user) throw new UnauthorizedError();
-    const { attachment, filePath } = await queryService.getAttachmentFilePath(
+    const { attachment } = await queryService.getAttachmentFilePath(
       req.params.id,
       req.params.attachmentId,
       req.user,
     );
-    res.setHeader("Content-Type", attachment.mimeType);
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${attachment.fileName}"`,
-    );
-    res.sendFile(filePath);
+    await sendStoredFile(res, attachment.storageKey, {
+      mimeType: attachment.mimeType,
+      fileName: attachment.fileName,
+      disposition: "attachment",
+    });
   },
 
   async addFollowUp(req: Request, res: Response) {

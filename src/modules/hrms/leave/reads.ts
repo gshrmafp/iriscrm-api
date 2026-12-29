@@ -115,6 +115,8 @@ export async function inbox(actor: AuthUser, query: InboxQuery) {
     employee: { userId: { not: actor.id } },
     OR: [
       { managerApproverId: actor.id, ...(pending ? { status: LeaveRequestStatus.PENDING_MANAGER } : {}) },
+      // Alternate reporting manager: only requests that went to a manager.
+      { managerApproverId: { not: null }, employee: { alternateManagerId: actor.id }, ...(pending ? { status: LeaveRequestStatus.PENDING_MANAGER } : {}) },
       ...(isHr ? [{ employee: regionWhere(actor), ...(pending ? { status: { in: PENDING_STATUSES } } : {}) }] : []),
     ],
   });
@@ -134,8 +136,9 @@ export async function inbox(actor: AuthUser, query: InboxQuery) {
   // Balances and teammate overlap only for the rows on this page.
   const overlaps = await overlapsFor(rows.map((r) => ({ id: r.id, employeeId: r.employeeId, fromDate: r.fromDate, toDate: r.toDate, reportingToId: r.employee.user.reportingToId })));
   const named = await withPeople(rows);
-  const canActOn = (r: { status: LeaveRequestStatus; managerApproverId: string | null; employee: { user: { regionId: string } } }) =>
-    (r.status === LeaveRequestStatus.PENDING_MANAGER && (r.managerApproverId === actor.id || isHr)) ||
+  const canActOn = (r: { status: LeaveRequestStatus; managerApproverId: string | null; employee: { alternateManagerId?: string | null; user: { regionId: string } } }) =>
+    (r.status === LeaveRequestStatus.PENDING_MANAGER &&
+      (r.managerApproverId === actor.id || (!!r.managerApproverId && r.employee.alternateManagerId === actor.id) || isHr)) ||
     (r.status === LeaveRequestStatus.PENDING_HR && isHr && (isCross(actor) || r.employee.user.regionId === actor.regionId));
   const leaves = await Promise.all(
     named.map(async (r) => {
@@ -212,7 +215,7 @@ export async function teamCalendar(actor: AuthUser, query: Partial<CalendarQuery
   const [details, requests, assignments, orgDefault] = await Promise.all([
     prisma.employee.findMany({
       where: { id: { in: pageIds } },
-      select: { id: true, userId: true, department: { select: { id: true, name: true } }, designation: { select: { name: true } }, user: { select: { name: true, regionId: true, departmentMemberships: { where: query.departmentId ? { departmentId: query.departmentId } : undefined, select: { department: { select: { id: true, name: true } } }, take: 1, orderBy: { createdAt: 'asc' } } } } },
+      select: { id: true, userId: true, weeklyOffsOverride: true, department: { select: { id: true, name: true } }, designation: { select: { name: true } }, user: { select: { name: true, regionId: true, departmentMemberships: { where: query.departmentId ? { departmentId: query.departmentId } : undefined, select: { department: { select: { id: true, name: true } } }, take: 1, orderBy: { createdAt: 'asc' } } } } },
     }),
     prisma.leaveRequest.findMany({
       where: { employeeId: { in: pageIds }, status: { in: LIVE_STATUSES }, fromDate: { lte: to }, toDate: { gte: from } },
@@ -236,6 +239,8 @@ export async function teamCalendar(actor: AuthUser, query: Partial<CalendarQuery
   ]);
   // Weekly offs: the person's shift assignment, else their branch default, else the org default.
   const weeklyOffsOf = (employeeId: string, regionId: string) => {
+    const own = details.find((d) => d.id === employeeId)?.weeklyOffsOverride;
+    if (own && own.length > 0) return own;
     const assigned = assignments.find((a) => a.employeeId === employeeId);
     if (assigned) return assigned.shift.weeklyOffs;
     const region = regions.find((r) => r.id === regionId);

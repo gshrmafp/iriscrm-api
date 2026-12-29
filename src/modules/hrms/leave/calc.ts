@@ -179,6 +179,8 @@ export function checkRules(ctx: RuleContext) {
 export interface DecisionInput {
   status: LeaveRequestStatus;
   managerApproverId: string | null;
+  // The employee's alternate reporting manager, who may also act on the manager step.
+  alternateManagerId?: string | null;
   actorId: string;
   actorIsHr: boolean; // holds hr.leave.manage for the employee's branch
   requiresHr: boolean;
@@ -194,7 +196,9 @@ export interface DecisionResult {
 // Manager first, then HR. HR may act at any step; a manager who is also HR
 // finishes both steps at once; types that skip HR finish at the manager.
 export function nextDecision(input: DecisionInput): DecisionResult {
-  const isManager = !!input.managerApproverId && input.managerApproverId === input.actorId;
+  const isManager =
+    (!!input.managerApproverId && input.managerApproverId === input.actorId) ||
+    (!!input.managerApproverId && !!input.alternateManagerId && input.alternateManagerId === input.actorId);
   if (input.status === LeaveRequestStatus.PENDING_MANAGER) {
     if (!isManager && !input.actorIsHr) throw leaveError(403, 'NOT_APPROVER', 'You are not the approver for this request');
     if (!input.approve) return { status: LeaveRequestStatus.REJECTED, asManager: isManager, asHr: !isManager };

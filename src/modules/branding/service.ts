@@ -95,6 +95,6 @@ export const brandingService = {
   async logoFile() {
     const s = await brandingRepository.get();
     if (!s.logoStorageKey || !s.logoMimeType) throw new NotFoundError('No logo uploaded');
-    return { path: storage.getFilePath(s.logoStorageKey), mimeType: s.logoMimeType };
+    return { storageKey: s.logoStorageKey, mimeType: s.logoMimeType };
   },
 };

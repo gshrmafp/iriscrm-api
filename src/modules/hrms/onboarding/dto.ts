@@ -1,7 +1,11 @@
 import { z } from 'zod';
-import { EmployeeLifecycleStatus, EmploymentType, Gender, OnboardingTaskOwner, Role } from '@prisma/client';
+import { EmployeeLifecycleStatus, EmploymentType, Gender, MaritalStatus, OnboardingTaskOwner, Role, UserStatus } from '@prisma/client';
 
-import { clearable, dateOfBirth, email, endNotBefore, mobile, newPassword, personName, text } from '../../../core/validation/fields';
+import {
+  aadhaar, bankAccount, clearable, dateOfBirth, email, endNotBefore, ifsc, indianState, lastName, mobile, newPassword, pan,
+  personName, pincode, text, weekdays,
+} from '../../../core/validation/fields';
+import { LIMITS } from '../../../core/validation/patterns';
 
 const optionalId = z.string().min(1).nullable().optional();
 const optionalDate = z.coerce.date().nullable().optional();
@@ -9,13 +13,20 @@ const optionalDate = z.coerce.date().nullable().optional();
 // One request creates the login (User), the HR record (Employee) and the
 // onboarding checklist, atomically.
 export const onboardEmployeeSchema = z.object({
-  // Account
-  name: personName(),
+  // Account. Send firstName (+ lastName); `name` alone still works for older clients.
+  name: personName().optional(),
+  firstName: personName().optional(),
+  lastName: clearable(lastName()),
   email: email(),
   password: newPassword(),
   role: z.nativeEnum(Role),
   regionId: z.string().min(1),
   reportingToId: optionalId,
+  alternateManagerId: optionalId,
+  coordinatorId: optionalId,
+  accountsManagerId: optionalId,
+  // Login on/off from day one (the old system's "Status" switch).
+  accountStatus: z.nativeEnum(UserStatus).optional().default(UserStatus.ACTIVE),
   // Employment
   designationId: optionalId,
   departmentId: optionalId,
@@ -28,14 +39,44 @@ export const onboardEmployeeSchema = z.object({
   probationEndsOn: optionalDate,
   noticePeriodDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
   workLocation: clearable(text(200)),
+  shiftId: optionalId,
+  weeklyOffsOverride: weekdays().optional(),
+  groupIds: z.array(z.string().min(1)).max(50).optional().default([]),
+  projectIds: z.array(z.string().min(1)).max(200).optional().default([]),
+  amcContractIds: z.array(z.string().min(1)).max(200).optional().default([]),
   // Personal
   phone: clearable(mobile()),
   personalEmail: clearable(email()),
   dateOfBirth: clearable(dateOfBirth()),
   gender: z.nativeEnum(Gender).nullable().optional(),
+  maritalStatus: z.nativeEnum(MaritalStatus).nullable().optional(),
+  // Address
+  currentAddress: clearable(text(LIMITS.address)),
+  currentCity: clearable(text(80)),
+  currentState: clearable(indianState()),
+  currentPincode: clearable(pincode()),
+  permanentAddress: clearable(text(LIMITS.address)),
+  permanentCity: clearable(text(80)),
+  permanentState: clearable(indianState()),
+  permanentPincode: clearable(pincode()),
+  // Bank & IDs (stored encrypted)
+  bankId: optionalId,
+  accountHolderName: clearable(text(120, 2)),
+  bankAccount: clearable(bankAccount()),
+  ifsc: clearable(ifsc()),
+  pan: clearable(pan()),
+  aadhaar: clearable(aadhaar()),
   // Checklist template to copy; null/omitted = no checklist.
   templateId: optionalId,
-}).superRefine(endNotBefore('joiningDate', 'probationEndsOn'));
+})
+  .superRefine(endNotBefore('joiningDate', 'probationEndsOn'))
+  .superRefine((v, ctx) => {
+    if (!v.firstName && !v.name) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'First name is required', path: ['firstName'] });
+    // A bank account needs its IFSC (and the other way round).
+    if (!!v.bankAccount !== !!v.ifsc) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter both the account number and the IFSC', path: [v.bankAccount ? 'ifsc' : 'bankAccount'] });
+    }
+  });
 export type OnboardEmployeeInput = z.infer<typeof onboardEmployeeSchema>;
 
 export const updateOnboardingTaskSchema = z.object({ done: z.boolean() });

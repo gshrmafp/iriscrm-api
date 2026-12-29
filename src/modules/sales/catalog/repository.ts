@@ -2,13 +2,21 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../core/db/prisma';
 import { CreateCatalogItemInput, CreatePriceRuleInput, ListCatalogItemsQuery, UpdateCatalogItemInput } from './dto';
 
+// Master names for display; ids stay on the item itself.
+const itemInclude = {
+  brand: { select: { id: true, name: true } },
+  unitRef: { select: { id: true, name: true } },
+} satisfies Prisma.CatalogItemInclude;
+
 export const catalogRepository = {
   async listItems(filters: ListCatalogItemsQuery) {
-    const { page, pageSize, sortBy, sortOrder, category, taxClass, active, search } = filters;
+    const { page, pageSize, sortBy, sortOrder, category, taxClass, active, search, brandId, itemType } = filters;
 
     const where: Prisma.CatalogItemWhereInput = { deletedAt: null };
     if (category) where.category = category;
     if (taxClass) where.taxClass = taxClass;
+    if (brandId) where.brandId = brandId;
+    if (itemType) where.itemType = itemType;
     if (active !== undefined) where.active = active;
     if (search) {
       where.OR = [
@@ -24,6 +32,7 @@ export const catalogRepository = {
         // Tiebreaker keeps pagination deterministic across identical requests
         // when bulk-seeded rows share the same createdAt.
         orderBy: [{ [sortBy]: sortOrder }, { id: 'asc' }],
+        include: itemInclude,
         skip,
         take: pageSize,
       }),
@@ -45,12 +54,12 @@ export const catalogRepository = {
     return prisma.catalogItem.findUnique({ where: { code } });
   },
 
-  createItem(input: CreateCatalogItemInput & { id: string }) {
-    return prisma.catalogItem.create({ data: input });
+  createItem(input: Omit<CreateCatalogItemInput, 'unit'> & { id: string; unit: string }) {
+    return prisma.catalogItem.create({ data: input, include: itemInclude });
   },
 
   updateItem(id: string, input: UpdateCatalogItemInput) {
-    return prisma.catalogItem.update({ where: { id }, data: input });
+    return prisma.catalogItem.update({ where: { id }, data: input, include: itemInclude });
   },
 
   createPriceRule(input: CreatePriceRuleInput) {

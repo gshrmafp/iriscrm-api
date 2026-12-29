@@ -9,6 +9,8 @@ import { getEffectivePermissions } from '../../../core/rbac/effectivePermissions
 //   Super Admin                         → everyone
 //   HR managers (hr.employee.manage), Regional Admin → their own region
 //   everyone else                       → themselves + their whole reporting tree
+//                                         + people who name them as alternate
+//                                           manager / coordinator / accounts manager
 export type HrScope =
   | { kind: 'all' }
   | { kind: 'region'; regionId: string }
@@ -36,7 +38,18 @@ export async function resolveHrScope(actor: AuthUser): Promise<HrScope> {
   if (permissions.has(PERMISSIONS.HR_EMPLOYEE_MANAGE) || actor.role === Role.REGIONAL_ADMIN) {
     return { kind: 'region', regionId: actor.regionId };
   }
-  return { kind: 'tree', userIds: await reportingTreeUserIds(actor.id) };
+  const [tree, linked] = await Promise.all([reportingTreeUserIds(actor.id), hierarchyLinkedUserIds(actor.id)]);
+  return { kind: 'tree', userIds: [...new Set([...tree, ...linked])] };
+}
+
+// People who name the actor as their alternate manager, coordinator or
+// accounts manager. They are visible to the actor (one level, not their trees).
+export async function hierarchyLinkedUserIds(actorId: string): Promise<string[]> {
+  const rows = await prisma.employee.findMany({
+    where: { OR: [{ alternateManagerId: actorId }, { coordinatorId: actorId }, { accountsManagerId: actorId }] },
+    select: { userId: true },
+  });
+  return rows.map((r) => r.userId);
 }
 
 export function employeeWhereForScope(scope: HrScope): Prisma.EmployeeWhereInput {

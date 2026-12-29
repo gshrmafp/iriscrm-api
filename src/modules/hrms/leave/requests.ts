@@ -23,7 +23,7 @@ import {
   tracksBalance,
   validateSessions,
 } from './calc';
-import { activeManagerOf, availableFor, hrApproverUserIds, hrApproversFor, isLeaveHrFor, isYearClosed, nonWorkingLookup, num, serializeType } from './data';
+import { activeAlternateManagerOf, activeManagerOf, availableFor, hrApproverUserIds, hrApproversFor, isLeaveHrFor, isYearClosed, nonWorkingLookup, num, serializeType } from './data';
 import type { LeaveCancelledPayload, LeaveDecidedPayload, LeaveRequestedPayload } from './notifications';
 
 export const dateOnly = z.coerce.date().transform((d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())));
@@ -192,6 +192,7 @@ export const requestInclude = {
     select: {
       id: true,
       userId: true,
+      alternateManagerId: true,
       department: { select: { id: true, name: true } },
       designation: { select: { id: true, name: true } },
       user: { select: { name: true, regionId: true, reportingToId: true, region: { select: { id: true, name: true } } } },
@@ -204,6 +205,7 @@ type RequestRow = LeaveRequest & {
   employee: {
     id: string;
     userId: string;
+    alternateManagerId: string | null;
     department: { id: string; name: string } | null;
     designation: { id: string; name: string } | null;
     user: { name: string; regionId: string; reportingToId: string | null; region: { id: string; name: string } };
@@ -270,6 +272,7 @@ export async function apply(actor: AuthUser, input: ApplyInput, file?: Express.M
   const type = await activeType(input.leaveTypeId);
   if (file && !ATTACHMENT_TYPES.has(file.mimetype)) throw leaveError(400, 'INVALID_ATTACHMENT', 'Attach a PDF or an image (JPG, PNG, WEBP)');
   const managerId = await activeManagerOf(actor.id);
+  const alternateId = managerId ? await activeAlternateManagerOf(actor.id) : null;
   const stored = file ? await storage.upload({ buffer: file.buffer, fileName: file.originalname, mimeType: file.mimetype, scope: `hr-leave/${employee.id}` }) : null;
 
   let created: RequestRow;
@@ -308,7 +311,7 @@ export async function apply(actor: AuthUser, input: ApplyInput, file?: Express.M
   const step = created.status === LeaveRequestStatus.PENDING_MANAGER ? 'MANAGER' : 'HR';
   eventBus.publish<LeaveRequestedPayload>(DOMAIN_EVENTS.LEAVE_REQUESTED, {
     requestId: created.id,
-    notifyUserIds: step === 'MANAGER' ? [managerId!] : await hrApproverUserIds(employee.user.regionId, actor.id),
+    notifyUserIds: step === 'MANAGER' ? [managerId!, ...(alternateId && alternateId !== managerId ? [alternateId] : [])] : await hrApproverUserIds(employee.user.regionId, actor.id),
     employeeName: employee.user.name,
     typeName: type.name,
     dateLabel: dateLabel(created),
@@ -334,6 +337,7 @@ export async function decide(actor: AuthUser, id: string, approve: boolean, rema
   const next = nextDecision({
     status: request.status,
     managerApproverId: request.managerApproverId,
+    alternateManagerId: request.employee.alternateManagerId,
     actorId: actor.id,
     actorIsHr,
     requiresHr: request.leaveType.requiresHrApproval,
@@ -456,6 +460,7 @@ export async function cancel(actor: AuthUser, id: string, reason?: string) {
 
 async function assertCanView(actor: AuthUser, request: RequestRow) {
   if (request.employee.userId === actor.id || request.managerApproverId === actor.id) return;
+  if (request.employee.alternateManagerId === actor.id) return;
   if (await isLeaveHrFor(actor, request.employee.user.regionId)) return;
   const scope = await resolveHrScope(actor);
   if (scopeIncludes(scope, { userId: request.employee.userId, regionId: request.employee.user.regionId })) return;
@@ -473,7 +478,7 @@ export async function attachmentFile(actor: AuthUser, id: string) {
   const request = await loadRequest(id);
   await assertCanView(actor, request);
   if (!request.attachmentKey) throw new NotFoundError('No attachment on this request');
-  return { filePath: storage.getFilePath(request.attachmentKey), fileName: request.attachmentName ?? 'attachment', mimeType: request.attachmentMime ?? 'application/octet-stream' };
+  return { storageKey: request.attachmentKey, fileName: request.attachmentName ?? 'attachment', mimeType: request.attachmentMime ?? 'application/octet-stream' };
 }
 
 export async function myRequests(actor: AuthUser, year: number) {

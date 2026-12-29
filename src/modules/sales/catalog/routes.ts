@@ -60,13 +60,17 @@ export const catalogRouter = Router();
  *         application/json:
  *           schema:
  *             type: object
- *             required: [code, name, category, unit, basePrice, taxClass]
+ *             required: [code, name, category, basePrice, taxClass]
  *             properties:
  *               code: { type: string, example: "CAM-001" }
  *               name: { type: string, example: "IP Camera 4MP" }
  *               category: { type: string, example: "CCTV" }
- *               unit: { type: string, example: "pcs" }
+ *               unitId: { type: string, nullable: true, description: "From /masters/units (preferred)" }
+ *               unit: { type: string, example: "pcs", description: "Typed unit, when no unitId" }
+ *               brandId: { type: string, nullable: true }
+ *               itemType: { type: string, enum: [ITEM, TOOL, SERVICE] }
  *               basePrice: { type: number, example: 5000 }
+ *               mrp: { type: number, nullable: true, example: 5500 }
  *               taxClass: { type: string, example: "GST18" }
  *     responses:
  *       201: { description: Created }
@@ -108,7 +112,11 @@ catalogRouter.post(
  *               name: { type: string }
  *               category: { type: string }
  *               unit: { type: string }
+ *               unitId: { type: string, nullable: true }
+ *               brandId: { type: string, nullable: true }
+ *               itemType: { type: string, enum: [ITEM, TOOL, SERVICE] }
  *               basePrice: { type: number }
+ *               mrp: { type: number, nullable: true }
  *               taxClass: { type: string }
  *               active: { type: boolean }
  *     responses:

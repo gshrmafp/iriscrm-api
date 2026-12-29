@@ -7,11 +7,13 @@ import { requirePermission } from '../../../core/middleware/requirePermission';
 import { validateBody, validateQuery } from '../../../core/middleware/validate';
 import { PERMISSIONS } from '../../../config/permissions';
 import { employeeController } from './controller';
-import { listEmployeesQuerySchema, updateEmployeeSchema, updateMyProfileSchema, upsertStatutorySchema } from './dto';
+import { listEmployeesQuerySchema, setAssignmentsSchema, setGroupsSchema, updateEmployeeSchema, updateMyProfileSchema, upsertStatutorySchema } from './dto';
+import { MAX_PHOTO_BYTES } from './service';
 
 export const employeeRouter = Router();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PHOTO_BYTES, files: 1 } });
 const view = [requireAuth, requirePermission(PERMISSIONS.HR_EMPLOYEE_VIEW)];
 const manage = [requireAuth, requirePermission(PERMISSIONS.HR_EMPLOYEE_MANAGE)];
 
@@ -63,6 +65,12 @@ employeeRouter.get('/hrms/employees', ...view, validateQuery(listEmployeesQueryS
  *               personalEmail: { type: string, nullable: true }
  *               currentAddress: { type: string, nullable: true }
  *               permanentAddress: { type: string, nullable: true }
+ *               currentCity: { type: string, nullable: true }
+ *               currentState: { type: string, nullable: true, description: One of the Indian states / UTs }
+ *               currentPincode: { type: string, nullable: true }
+ *               permanentCity: { type: string, nullable: true }
+ *               permanentState: { type: string, nullable: true }
+ *               permanentPincode: { type: string, nullable: true }
  *               emergencyContactName: { type: string, nullable: true }
  *               emergencyContactPhone: { type: string, nullable: true }
  *               emergencyContactRel: { type: string, nullable: true }
@@ -118,6 +126,19 @@ employeeRouter.patch('/hrms/employees/me', ...view, validateBody(updateMyProfile
  *               noticePeriodDays: { type: integer, nullable: true }
  *               exitDate: { type: string, format: date, nullable: true }
  *               workLocation: { type: string, nullable: true }
+ *               firstName: { type: string }
+ *               lastName: { type: string, nullable: true }
+ *               maritalStatus: { type: string, enum: [SINGLE, MARRIED, DIVORCED, WIDOWED, UNDISCLOSED], nullable: true }
+ *               alternateManagerId: { type: string, nullable: true }
+ *               coordinatorId: { type: string, nullable: true }
+ *               accountsManagerId: { type: string, nullable: true }
+ *               weeklyOffsOverride: { type: array, items: { type: integer, minimum: 0, maximum: 6 }, description: "0 = Sunday; empty = the shift's weekly offs" }
+ *               currentCity: { type: string, nullable: true }
+ *               currentState: { type: string, nullable: true, description: One of the Indian states / UTs }
+ *               currentPincode: { type: string, nullable: true }
+ *               permanentCity: { type: string, nullable: true }
+ *               permanentState: { type: string, nullable: true }
+ *               permanentPincode: { type: string, nullable: true }
  *               effectiveDate: { type: string, format: date }
  *               note: { type: string }
  *     responses:
@@ -150,7 +171,9 @@ employeeRouter.patch('/hrms/employees/:id', ...manage, validateBody(updateEmploy
  *           schema:
  *             type: object
  *             properties:
- *               bankName: { type: string, nullable: true }
+ *               bankId: { type: string, nullable: true, description: From Masters → Banks }
+ *               bankName: { type: string, nullable: true, description: Legacy free text; set automatically from bankId }
+ *               accountHolderName: { type: string, nullable: true }
  *               bankAccount: { type: string, nullable: true }
  *               ifsc: { type: string, nullable: true }
  *               pan: { type: string, nullable: true }
@@ -204,7 +227,7 @@ employeeRouter.get('/hrms/employees/:id/history', ...view, asyncHandler(employee
  *             required: [file, category, title]
  *             properties:
  *               file: { type: string, format: binary }
- *               category: { type: string, enum: [RESUME, OFFER_LETTER, APPOINTMENT_LETTER, ID_PROOF, ADDRESS_PROOF, EDUCATION, EXPERIENCE, POLICY, OTHER] }
+ *               category: { type: string, enum: [AADHAAR, PAN, BANK_PROOF, RESUME, OFFER_LETTER, APPOINTMENT_LETTER, ID_PROOF, ADDRESS_PROOF, EDUCATION, EXPERIENCE, POLICY, OTHER] }
  *               title: { type: string }
  *     responses:
  *       201: { description: Created }
@@ -251,3 +274,130 @@ employeeRouter.delete('/hrms/employees/:id/documents/:documentId', ...manage, as
  *       200: { description: OK }
  */
 employeeRouter.post('/hrms/employees/:id/documents/:documentId/verify', ...manage, asyncHandler(employeeController.verifyDocument));
+
+/**
+ * @openapi
+ * /hrms/employees/{id}/documents/{documentId}/link:
+ *   post:
+ *     summary: A short-lived link (≈5 min) that opens the document without a login header — for mobile and new browser tabs. Returns a path relative to /api/v1.
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: documentId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ path, expiresAt }" }
+ */
+employeeRouter.post('/hrms/employees/:id/documents/:documentId/link', ...view, asyncHandler(employeeController.documentLink));
+
+/**
+ * @openapi
+ * /hrms/employees/{id}/photo:
+ *   get:
+ *     summary: Profile photo (anyone who can see the employee)
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Image }
+ *       404: { description: No photo }
+ *   put:
+ *     summary: Set the profile photo (the employee themselves or HR). JPG, PNG or WEBP, max 2 MB.
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [photo]
+ *             properties:
+ *               photo: { type: string, format: binary }
+ *     responses:
+ *       200: { description: The updated employee }
+ *   delete:
+ *     summary: Remove the profile photo (the employee themselves or HR)
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       204: { description: Removed }
+ */
+employeeRouter.get('/hrms/employees/:id/photo', ...view, asyncHandler(employeeController.getPhoto));
+employeeRouter.put('/hrms/employees/:id/photo', ...view, limits.heavy, photoUpload.single('photo'), asyncHandler(employeeController.setPhoto));
+employeeRouter.delete('/hrms/employees/:id/photo', ...view, asyncHandler(employeeController.deletePhoto));
+
+/**
+ * @openapi
+ * /hrms/employees/{id}/groups:
+ *   put:
+ *     summary: Set which employee groups the person belongs to (HR). Replaces the current list.
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [groupIds]
+ *             properties:
+ *               groupIds: { type: array, items: { type: string } }
+ *     responses:
+ *       200: { description: The updated employee }
+ */
+employeeRouter.put('/hrms/employees/:id/groups', ...manage, validateBody(setGroupsSchema), asyncHandler(employeeController.setGroups));
+
+/**
+ * @openapi
+ * /hrms/employees/{id}/assignments:
+ *   get:
+ *     summary: Projects and AMC contracts the person is assigned to
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ projects, amcContracts }" }
+ *   put:
+ *     summary: Set the person's project and AMC assignments (HR, within their branch). Replaces the current lists.
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [projectIds, amcContractIds]
+ *             properties:
+ *               projectIds: { type: array, items: { type: string } }
+ *               amcContractIds: { type: array, items: { type: string } }
+ *     responses:
+ *       200: { description: "{ projects, amcContracts }" }
+ */
+employeeRouter.get('/hrms/employees/:id/assignments', ...view, asyncHandler(employeeController.listAssignments));
+employeeRouter.put('/hrms/employees/:id/assignments', ...manage, validateBody(setAssignmentsSchema), asyncHandler(employeeController.setAssignments));
+
+/**
+ * @openapi
+ * /hrms/assignable-work:
+ *   get:
+ *     summary: Projects and AMC contracts HR can assign people to (own branch; all for Super Admin). Up to 100 of each.
+ *     tags: [HRMS Employees]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: search, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ projects, amcContracts }" }
+ */
+employeeRouter.get('/hrms/assignable-work', ...manage, asyncHandler(employeeController.assignableWork));

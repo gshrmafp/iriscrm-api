@@ -74,6 +74,18 @@ export const PERMISSIONS = {
   HR_HOLIDAY_MANAGE: "hr.holiday.manage",
   HR_APPROVAL_ACT: "hr.approval.act",
   HR_SETTINGS_MANAGE: "hr.settings.manage",
+  // Employee master. Resume = qualifications, experience, references and salary
+  // structure (HR / Super Admin). Review = monthly HR / manager inputs; who may
+  // add or read them for a given person is narrowed further in the service
+  // (HR in scope, or that person's reporting / alternate manager).
+  HR_EMPLOYEE_RESUME_VIEW: "hr.employee.resume.view",
+  HR_EMPLOYEE_RESUME_MANAGE: "hr.employee.resume.manage",
+  HR_EMPLOYEE_REVIEW: "hr.employee.review",
+
+  // Admin > Masters: banks, units, brands, employee groups.
+  ADMIN_MASTER_MANAGE: "admin.master.manage",
+  // Per-km travel reimbursement rates.
+  FINANCE_TRAVEL_RATE_MANAGE: "finance.travel_rate.manage",
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -92,6 +104,7 @@ const HR_TEAM_MANAGER: PermissionKey[] = [
   ...HR_SELF_SERVICE,
   PERMISSIONS.HR_ATTENDANCE_TEAM,
   PERMISSIONS.HR_LEAVE_APPROVE,
+  PERMISSIONS.HR_EMPLOYEE_REVIEW,
 ];
 
 const HR_ALL: PermissionKey[] = Object.values(PERMISSIONS).filter((key) => key.startsWith("hr."));
@@ -227,6 +240,26 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<Role, PermissionKey[]> = {
     ...HR_ALL,
     PERMISSIONS.DEPARTMENT_MANAGE,
     PERMISSIONS.NOTIFICATION_VIEW,
+    PERMISSIONS.ADMIN_MASTER_MANAGE,
+  ],
+  // Field / site technicians: HR self-service only.
+  [Role.SITE_TEAM]: [
+    ...HR_SELF_SERVICE,
+    PERMISSIONS.NOTIFICATION_VIEW,
+  ],
+  // Coordinates site teams: sees and approves for the people who report to them.
+  [Role.COORDINATOR]: [
+    ...HR_TEAM_MANAGER,
+    PERMISSIONS.NOTIFICATION_VIEW,
+  ],
+  // Accounts: own HR, catalog prices, travel rates, and bank details (unmasked)
+  // of the employees they are the accounts manager for.
+  [Role.ACCOUNTS]: [
+    ...HR_SELF_SERVICE,
+    PERMISSIONS.HR_EMPLOYEE_SENSITIVE_VIEW,
+    PERMISSIONS.SALES_CATALOG_VIEW,
+    PERMISSIONS.NOTIFICATION_VIEW,
+    PERMISSIONS.FINANCE_TRAVEL_RATE_MANAGE,
   ],
 };
 
@@ -246,4 +279,7 @@ export const APPROVAL_LIMITS: Record<
   [Role.SUPER_ADMIN]: null, // unlimited
   [Role.AUDITOR]: null, // never approves
   [Role.HR_ADMIN]: null, // not part of the sales quotation chain
+  [Role.SITE_TEAM]: null,
+  [Role.COORDINATOR]: null,
+  [Role.ACCOUNTS]: null,
 };

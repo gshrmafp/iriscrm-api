@@ -48,9 +48,26 @@ export function isWeeklyOff(shift: Pick<Shift, 'weeklyOffs'> | null, workDate: D
   return !!shift && shift.weeklyOffs.includes(workDate.getUTCDay());
 }
 
+// A person's own weekly offs (Employee.weeklyOffsOverride) replace their shift's.
+export function withWeeklyOffOverride<T extends Pick<Shift, 'weeklyOffs'>>(shift: T | null, override: number[] | null | undefined): T | null {
+  if (!shift || !override || override.length === 0) return shift;
+  return { ...shift, weeklyOffs: override };
+}
+
+export async function weeklyOffOverrideOf(db: Db, employeeId: string) {
+  const row = await db.employee.findUnique({ where: { id: employeeId }, select: { weeklyOffsOverride: true } });
+  return row?.weeklyOffsOverride ?? [];
+}
+
 // Which shift applies to an employee on a date: an assignment covering the
-// date, else their branch default, else the organisation default.
+// date, else their branch default, else the organisation default — with the
+// person's own weekly offs, when set, in place of the shift's.
 export async function resolveShift(db: Db, employeeId: string, regionId: string, workDate: Date): Promise<Shift | null> {
+  const [shift, override] = await Promise.all([resolveBaseShift(db, employeeId, regionId, workDate), weeklyOffOverrideOf(db, employeeId)]);
+  return withWeeklyOffOverride(shift, override);
+}
+
+async function resolveBaseShift(db: Db, employeeId: string, regionId: string, workDate: Date): Promise<Shift | null> {
   const assignment = await db.shiftAssignment.findFirst({
     where: {
       employeeId,

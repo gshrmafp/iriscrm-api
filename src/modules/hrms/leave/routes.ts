@@ -3,6 +3,7 @@ import { limits, onlyCsv } from '../../../core/rateLimit/rateLimit';
 import multer from 'multer';
 import { z } from 'zod';
 import { asyncHandler } from '../../../core/http/asyncHandler';
+import { sendStoredFile } from '../../../core/storage';
 import { ok } from '../../../core/http/response';
 import { requireAuth } from '../../../core/middleware/requireAuth';
 import { requirePermission } from '../../../core/middleware/requirePermission';
@@ -241,9 +242,7 @@ leaveRouter.get(
   ...self,
   asyncHandler(async (req, res) => {
     const file = await attachmentFile(actorOf(req), param(req));
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(file.fileName)}"`);
-    res.sendFile(file.filePath);
+    await sendStoredFile(res, file.storageKey, { mimeType: file.mimeType, fileName: file.fileName, disposition: 'inline' });
   }),
 );
 leaveRouter.post('/hrms/leave/requests/:id/approve', ...self, validateBody(decideSchema), asyncHandler(async (req, res) => ok(res, await decide(actorOf(req), param(req), true, req.body.remark))));

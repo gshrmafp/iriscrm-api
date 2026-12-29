@@ -21,6 +21,9 @@ enum Role {
   SALES_EXECUTIVE
   AUDITOR
   HR_ADMIN
+  SITE_TEAM // field / site technicians
+  COORDINATOR
+  ACCOUNTS
 }
 
 enum UserStatus {
@@ -62,7 +65,11 @@ model Region {
 
 model User {
   id            String     @id
+  // Display name used everywhere. HR records first/last separately; name is
+  // kept as "first last" whenever they change.
   name          String
+  firstName     String?
+  lastName      String?
   email         String     @unique
   passwordHash  String
   role          Role
@@ -94,6 +101,11 @@ model User {
   // HRMS — HR data lives on Employee, linked 1:1. The User row stays the
   // source of truth for login, role, region and reporting manager.
   employee Employee?
+
+  // Extra reporting lines (the primary line is reportingToId above).
+  alternateManagerOf Employee[] @relation("EmployeeAlternateManager")
+  coordinatorOf      Employee[] @relation("EmployeeCoordinator")
+  accountsManagerOf  Employee[] @relation("EmployeeAccountsManager")
 
   sessions UserSession[]
 
@@ -405,16 +417,23 @@ model OpportunityStageHistory {
 // ---------------------------------------------------------------------------
 
 model CatalogItem {
-  id        String    @id
-  code      String    @unique
+  id        String          @id
+  code      String          @unique
   name      String
   category  String
   unit      String
-  basePrice Decimal   @db.Decimal(14, 2)
+  basePrice Decimal         @db.Decimal(14, 2)
   taxClass  String
-  active    Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  // Masters (Admin > Masters). `unit` above stays as the printed unit text.
+  itemType  CatalogItemType @default(ITEM)
+  brandId   String?
+  brand     Brand?          @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  unitId    String?
+  unitRef   Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  mrp       Decimal?        @db.Decimal(14, 2)
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
   deletedAt DateTime?
 
   priceRules     PriceRule[]
@@ -545,6 +564,8 @@ model AmcContract {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
+  members AmcMember[]
+
   @@index([regionId])
   @@index([endDate])
   @@map("amc_contracts")
@@ -575,6 +596,8 @@ model Project {
   createdBy     String
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
+
+  members ProjectMember[]
 
   @@index([regionId])
   @@map("projects")
@@ -998,7 +1021,18 @@ enum Gender {
   UNDISCLOSED
 }
 
+enum MaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+  WIDOWED
+  UNDISCLOSED
+}
+
 enum HrDocumentCategory {
+  AADHAAR
+  PAN
+  BANK_PROOF
   RESUME
   OFFER_LETTER
   APPOINTMENT_LETTER
@@ -1033,7 +1067,7 @@ model Employee {
   // Personal
   phone                 String?
   personalEmail         String?
-  dateOfBirth           DateTime? @db.Date
+  dateOfBirth           DateTime?      @db.Date
   gender                Gender?
   currentAddress        String?
   permanentAddress      String?
@@ -1041,6 +1075,24 @@ model Employee {
   emergencyContactPhone String?
   emergencyContactRel   String?
   photoStorageKey       String?
+  photoMimeType         String?
+  maritalStatus         MaritalStatus?
+  // currentAddress / permanentAddress above hold the street line.
+  currentCity           String?
+  currentState          String?
+  currentPincode        String?
+  permanentCity         String?
+  permanentState        String?
+  permanentPincode      String?
+  technicalExpertise    String[]       @default([])
+
+  // Reporting hierarchy beyond User.reportingToId (the reporting manager).
+  alternateManagerId String?
+  alternateManager   User?   @relation("EmployeeAlternateManager", fields: [alternateManagerId], references: [id], onDelete: SetNull)
+  coordinatorId      String?
+  coordinator        User?   @relation("EmployeeCoordinator", fields: [coordinatorId], references: [id], onDelete: SetNull)
+  accountsManagerId  String?
+  accountsManager    User?   @relation("EmployeeAccountsManager", fields: [accountsManagerId], references: [id], onDelete: SetNull)
 
   // Employment
   designationId     String?
@@ -1065,6 +1117,20 @@ model Employee {
   documents       HrDocument[]
   onboardingTasks OnboardingTask[]
 
+  // Resume (HR / Super Admin only) and HR inputs.
+  qualifications  EmployeeQualification[]
+  experiences     EmployeeExperience[]
+  references      EmployeeReference[]
+  salaryRevisions EmployeeSalaryRevision[]
+  reviewNotes     EmployeeReviewNote[]
+
+  groupMemberships   EmployeeGroupMember[]
+  projectAssignments ProjectMember[]
+  amcAssignments     AmcMember[]
+
+  // Weekly offs for this person only; empty = use their shift's weekly offs.
+  weeklyOffsOverride Int[] @default([])
+
   // Attendance. punchAnywhere = field staff allowed to punch outside every
   // geofence (location + selfie still recorded); tracked=false excludes the
   // person from automatic ABSENT marking (e.g. directors, consultants).
@@ -1082,6 +1148,9 @@ model Employee {
   @@index([departmentId])
   @@index([designationId])
   @@index([lifecycleStatus])
+  @@index([alternateManagerId])
+  @@index([coordinatorId])
+  @@index([accountsManagerId])
   @@map("employees")
 }
 
@@ -1092,17 +1161,20 @@ model EmployeeStatutory {
   employeeId String   @unique
   employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
-  bankName       String?
-  bankAccountEnc String?
-  ifsc           String?
-  panEnc         String?
-  aadhaarEnc     String?
-  uanEnc         String?
-  pfNumberEnc    String?
-  esiNumberEnc   String?
-  updatedById    String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  bankName          String? // snapshot of the bank's name (kept if the master entry is renamed)
+  bankId            String?
+  bank              Bank?    @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  accountHolderName String?
+  bankAccountEnc    String?
+  ifsc              String?
+  panEnc            String?
+  aadhaarEnc        String?
+  uanEnc            String?
+  pfNumberEnc       String?
+  esiNumberEnc      String?
+  updatedById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   @@map("employee_statutory")
 }
@@ -1586,4 +1658,226 @@ model BrandingSettings {
   updatedAt      DateTime @updatedAt
 
   @@map("branding_settings")
+}
+
+// ── Employee master: resume (HR / Super Admin only) ─────────────────────────
+
+model EmployeeQualification {
+  id            String   @id @default(cuid())
+  employeeId    String
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  degree        String
+  institute     String?
+  yearOfPassing Int?
+  grade         String?
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([employeeId])
+  @@map("employee_qualifications")
+}
+
+model EmployeeExperience {
+  id          String    @id @default(cuid())
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  company     String
+  designation String?
+  fromDate    DateTime? @db.Date
+  toDate      DateTime? @db.Date
+  summary     String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([employeeId])
+  @@map("employee_experiences")
+}
+
+model EmployeeReference {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name       String
+  relation   String? // company / relationship, e.g. "Former manager, ABC Ltd"
+  phone      String?
+  email      String?
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([employeeId])
+  @@map("employee_references")
+}
+
+// Append-only (a DB trigger rejects UPDATE/DELETE). The latest effectiveFrom
+// that is not in the future is the current salary structure. Amounts are
+// AES-256-GCM ciphertext (hrms/_shared/crypto.ts).
+model EmployeeSalaryRevision {
+  id            String   @id @default(cuid())
+  employeeId    String
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime @db.Date
+  ctcAnnualEnc  String
+  componentsEnc String? // JSON: { basic, hra, allowances, deductions, ... }
+  note          String?
+  actorId       String
+  createdAt     DateTime @default(now())
+
+  @@index([employeeId, effectiveFrom])
+  @@map("employee_salary_revisions")
+}
+
+// ── Employee master: HR / manager inputs (append-only, DB trigger) ──────────
+
+enum ReviewNoteCategory {
+  PERFORMANCE
+  BEHAVIOUR
+  TRAINING
+  ATTENDANCE
+  GENERAL
+}
+
+enum ReviewAuthorKind {
+  HR
+  MANAGER
+}
+
+model EmployeeReviewNote {
+  id         String             @id @default(cuid())
+  employeeId String
+  employee   Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  period     DateTime           @db.Date // first day of the month the input is for
+  category   ReviewNoteCategory
+  rating     Int? // 1–5
+  note       String
+  authorId   String
+  authorKind ReviewAuthorKind
+  createdAt  DateTime           @default(now())
+
+  @@index([employeeId, period])
+  @@index([period])
+  @@map("employee_review_notes")
+}
+
+// ── Masters (Admin > Masters) ───────────────────────────────────────────────
+
+model Bank {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  statutories EmployeeStatutory[]
+
+  @@map("banks")
+}
+
+model Unit {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  catalogItems CatalogItem[]
+
+  @@map("units")
+}
+
+model Brand {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  catalogItems CatalogItem[]
+
+  @@map("brands")
+}
+
+enum CatalogItemType {
+  ITEM
+  TOOL
+  SERVICE
+}
+
+model EmployeeGroup {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  active      Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members EmployeeGroupMember[]
+
+  @@map("employee_groups")
+}
+
+model EmployeeGroupMember {
+  id         String        @id @default(cuid())
+  groupId    String
+  group      EmployeeGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime      @default(now())
+
+  @@unique([groupId, employeeId])
+  @@index([employeeId])
+  @@map("employee_group_members")
+}
+
+enum VehicleType {
+  TWO_WHEELER
+  FOUR_WHEELER
+}
+
+// Per-km reimbursement rates. Append-only (DB trigger): a change is a new row
+// with a later effectiveFrom, so past claims keep the rate they were paid at.
+model TravelRate {
+  id            String      @id @default(cuid())
+  vehicleType   VehicleType
+  ratePerKm     Decimal     @db.Decimal(8, 2)
+  effectiveFrom DateTime    @db.Date
+  note          String?
+  actorId       String
+  createdAt     DateTime    @default(now())
+
+  @@index([vehicleType, effectiveFrom])
+  @@map("travel_rates")
+}
+
+// ── AMC / Project assignment ────────────────────────────────────────────────
+
+model ProjectMember {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  employeeId  String
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@unique([projectId, employeeId])
+  @@index([employeeId])
+  @@map("project_members")
+}
+
+model AmcMember {
+  id            String      @id @default(cuid())
+  amcContractId String
+  amcContract   AmcContract @relation(fields: [amcContractId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdById   String
+  createdAt     DateTime    @default(now())
+
+  @@unique([amcContractId, employeeId])
+  @@index([employeeId])
+  @@map("amc_members")
 }

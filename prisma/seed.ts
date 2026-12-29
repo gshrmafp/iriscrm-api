@@ -1031,6 +1031,9 @@ async function main() {
     [Role.SALES_MANAGER]: 'SM',
     [Role.SALES_EXECUTIVE]: 'SE',
     [Role.AUDITOR]: 'AUD',
+    [Role.SITE_TEAM]: 'SE',
+    [Role.COORDINATOR]: 'SM',
+    [Role.ACCOUNTS]: 'AUD',
   };
   const usersWithoutEmployee = await prisma.user.findMany({ where: { employee: null }, select: { id: true, role: true, createdAt: true } });
   for (const user of usersWithoutEmployee) {

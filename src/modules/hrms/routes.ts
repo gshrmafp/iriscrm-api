@@ -10,6 +10,8 @@ import { shiftRouter } from './attendance/shifts';
 import { regularizationRouter } from './attendance/regularizations';
 import { leaveRouter } from './leave/routes';
 import { peopleRouter } from './people/routes';
+import { resumeRouter } from './resume/routes';
+import { reviewRouter } from './reviews/routes';
 
 // Every HRMS route lives under /api/v1/hrms/*.
 export const hrmsRouter = Router();
@@ -24,3 +26,5 @@ hrmsRouter.use(shiftRouter);
 hrmsRouter.use(regularizationRouter);
 hrmsRouter.use(leaveRouter);
 hrmsRouter.use(peopleRouter);
+hrmsRouter.use(resumeRouter);
+hrmsRouter.use(reviewRouter);

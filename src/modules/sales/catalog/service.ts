@@ -1,8 +1,28 @@
 import { PriceRuleType } from '@prisma/client';
-import { ConflictError, NotFoundError } from '../../../core/errors/AppError';
+import { BadRequestError, ConflictError, NotFoundError } from '../../../core/errors/AppError';
+import { prisma } from '../../../core/db/prisma';
 import { generateId } from '../../../core/utils/idGenerator';
 import { catalogRepository } from './repository';
 import { CreateCatalogItemInput, CreatePriceRuleInput, ListCatalogItemsQuery, UpdateCatalogItemInput } from './dto';
+
+// Unit / brand must exist and be active (an item may keep an entry that was
+// deactivated later). Choosing a unit also sets the printed unit text.
+async function resolveMasters(
+  input: { unitId?: string | null; brandId?: string | null },
+  current?: { unitId: string | null; brandId: string | null },
+): Promise<{ unit?: string }> {
+  const out: { unit?: string } = {};
+  if (input.unitId && input.unitId !== current?.unitId) {
+    const unit = await prisma.unit.findUnique({ where: { id: input.unitId } });
+    if (!unit || !unit.active) throw new BadRequestError('Unit not found');
+    out.unit = unit.name;
+  }
+  if (input.brandId && input.brandId !== current?.brandId) {
+    const brand = await prisma.brand.findUnique({ where: { id: input.brandId } });
+    if (!brand || !brand.active) throw new BadRequestError('Brand not found');
+  }
+  return out;
+}
 
 export const catalogService = {
   listItems(filters: ListCatalogItemsQuery) {
@@ -12,14 +32,16 @@ export const catalogService = {
   async createItem(input: CreateCatalogItemInput) {
     const existing = await catalogRepository.findItemByCode(input.code);
     if (existing) throw new ConflictError('Catalog item code already exists');
+    const masters = await resolveMasters(input);
     const id = await generateId('CATALOG');
-    return catalogRepository.createItem({ ...input, id });
+    return catalogRepository.createItem({ ...input, ...masters, unit: masters.unit ?? input.unit!, id });
   },
 
   async updateItem(id: string, input: UpdateCatalogItemInput) {
     const item = await catalogRepository.findItemById(id);
     if (!item) throw new NotFoundError('Catalog item not found');
-    return catalogRepository.updateItem(id, input);
+    const masters = await resolveMasters(input, item);
+    return catalogRepository.updateItem(id, { ...input, ...masters });
   },
 
   async createPriceRule(input: CreatePriceRuleInput) {

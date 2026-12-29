@@ -4,6 +4,7 @@ import { AttendanceStatus, PunchSource, PunchType, Role, Shift } from '@prisma/c
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/core/db/prisma';
 import { storage } from '../../src/core/storage';
+import { localPathFor } from '../../src/core/storage/localDiskStorage';
 import { createTestRegion, createTestUser, ensureRolePermissionsSeeded } from '../helpers';
 import { formatDistance, haversineMeters, nearestFence } from '../../src/modules/hrms/_shared/geo';
 import { addDays, localDateTimeToUtc, todayInHrTimezone } from '../../src/modules/hrms/_shared/time';
@@ -425,7 +426,7 @@ describe('attendance — API', () => {
 
     it('purges selfies past retention but keeps the punch', async () => {
       const punch = await prisma.attendancePunch.findFirstOrThrow({ where: { employeeId: emp.exec, selfieStorageKey: { not: null } } });
-      const file = storage.getFilePath(punch.selfieStorageKey!);
+      const file = localPathFor(punch.selfieStorageKey!);
       expect(fs.existsSync(file)).toBe(true);
       await prisma.attendancePunch.update({ where: { id: punch.id }, data: { createdAt: addDays(new Date(), -100) } });
       expect((await purgeOldSelfies(new Date(), 500, { employeeIds: [emp.exec] })).purged).toBe(1);

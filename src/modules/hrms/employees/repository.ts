@@ -10,6 +10,8 @@ export const employeeInclude = {
     select: {
       id: true,
       name: true,
+      firstName: true,
+      lastName: true,
       email: true,
       role: true,
       status: true,
@@ -20,13 +22,18 @@ export const employeeInclude = {
   },
   department: { select: { id: true, code: true, name: true } },
   designation: { select: { id: true, code: true, name: true } },
+  // Reporting hierarchy is visible to everyone who can see the person.
+  alternateManager: { select: { id: true, name: true, email: true } },
+  coordinator: { select: { id: true, name: true, email: true } },
+  accountsManager: { select: { id: true, name: true, email: true } },
+  groupMemberships: { select: { group: { select: { id: true, name: true, active: true } } }, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.EmployeeInclude;
 
 export type EmployeeWithRelations = Prisma.EmployeeGetPayload<{ include: typeof employeeInclude }>;
 
 export const employeeRepository = {
   async list(scopeWhere: Prisma.EmployeeWhereInput, filters: ListEmployeesQuery) {
-    const { page, pageSize, sortBy, sortOrder, search, departmentId, designationId, regionId, lifecycleStatus, employmentType, includeExited } = filters;
+    const { page, pageSize, sortBy, sortOrder, search, departmentId, designationId, regionId, lifecycleStatus, employmentType, includeExited, hierarchyUserId, groupId } = filters;
 
     const and: Prisma.EmployeeWhereInput[] = [scopeWhere];
     if (departmentId) and.push(inDepartment(departmentId));
@@ -35,6 +42,17 @@ export const employeeRepository = {
     if (lifecycleStatus) and.push({ lifecycleStatus });
     else if (!includeExited) and.push({ lifecycleStatus: { not: 'EXITED' } });
     if (employmentType) and.push({ employmentType });
+    if (groupId) and.push({ groupMemberships: { some: { groupId } } });
+    if (hierarchyUserId) {
+      and.push({
+        OR: [
+          { user: { reportingToId: hierarchyUserId } },
+          { alternateManagerId: hierarchyUserId },
+          { coordinatorId: hierarchyUserId },
+          { accountsManagerId: hierarchyUserId },
+        ],
+      });
+    }
     if (search) {
       and.push({
         OR: [
@@ -42,6 +60,10 @@ export const employeeRepository = {
           { user: { email: { contains: search, mode: 'insensitive' } } },
           { userId: { contains: search, mode: 'insensitive' } },
           { phone: { contains: search } },
+          // "Who reports to Priya?" — search by anyone in the hierarchy.
+          { user: { reportingTo: { name: { contains: search, mode: 'insensitive' } } } },
+          { alternateManager: { name: { contains: search, mode: 'insensitive' } } },
+          { coordinator: { name: { contains: search, mode: 'insensitive' } } },
         ],
       });
     }
@@ -73,7 +95,7 @@ export const employeeRepository = {
   },
 
   findStatutory(employeeId: string) {
-    return prisma.employeeStatutory.findUnique({ where: { employeeId } });
+    return prisma.employeeStatutory.findUnique({ where: { employeeId }, include: { bank: { select: { id: true, name: true } } } });
   },
 
   listLifecycleEvents(employeeId: string) {

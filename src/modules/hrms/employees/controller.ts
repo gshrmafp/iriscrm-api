@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { ok } from '../../../core/http/response';
+import { sendStoredFile } from '../../../core/storage';
 import { BadRequestError, UnauthorizedError } from '../../../core/errors/AppError';
 import { employeeService } from './service';
 import { ListEmployeesQuery, uploadDocumentSchema } from './dto';
@@ -61,10 +62,8 @@ export const employeeController = {
 
   async downloadDocument(req: Request, res: Response) {
     if (!req.user) throw new UnauthorizedError();
-    const { document, filePath } = await employeeService.getDocumentFile(req.user, req.params.id, req.params.documentId);
-    res.setHeader('Content-Type', document.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(document.fileName)}"`);
-    res.sendFile(filePath);
+    const { document } = await employeeService.getDocumentFile(req.user, req.params.id, req.params.documentId);
+    await sendStoredFile(res, document.storageKey, { mimeType: document.mimeType, fileName: document.fileName, disposition: 'attachment' });
   },
 
   async verifyDocument(req: Request, res: Response) {
@@ -76,5 +75,48 @@ export const employeeController = {
     if (!req.user) throw new UnauthorizedError();
     await employeeService.deleteDocument(req.user, req.params.id, req.params.documentId);
     res.status(204).end();
+  },
+
+  async documentLink(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    ok(res, await employeeService.documentLink(req.user, req.params.id, req.params.documentId));
+  },
+
+  async getPhoto(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    const photo = await employeeService.getPhoto(req.user, req.params.id);
+    await sendStoredFile(res, photo.storageKey, { mimeType: photo.mimeType, cacheControl: 'private, max-age=300' });
+  },
+
+  async setPhoto(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    if (!req.file) throw new BadRequestError('No photo uploaded');
+    ok(res, await employeeService.setPhoto(req.user, req.params.id, req.file));
+  },
+
+  async deletePhoto(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    await employeeService.deletePhoto(req.user, req.params.id);
+    res.status(204).end();
+  },
+
+  async setGroups(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    ok(res, await employeeService.setGroups(req.user, req.params.id, req.body));
+  },
+
+  async listAssignments(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    ok(res, await employeeService.listAssignments(req.user, req.params.id));
+  },
+
+  async setAssignments(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    ok(res, await employeeService.setAssignments(req.user, req.params.id, req.body));
+  },
+
+  async assignableWork(req: Request, res: Response) {
+    if (!req.user) throw new UnauthorizedError();
+    ok(res, await employeeService.assignableWork(req.user, typeof req.query.search === 'string' ? req.query.search : undefined));
   },
 };

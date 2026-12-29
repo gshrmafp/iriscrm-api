@@ -1,35 +1,59 @@
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
 import { env } from '../../config/env';
-import type { StorageDriver } from './index';
-
-function sanitizeFileName(fileName: string) {
-  return fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-}
+import { NotFoundError } from '../errors/AppError';
+import { newStorageKey } from './keys';
+import type { StorageDriver } from './types';
 
 const root = path.resolve(env.UPLOADS_DIR);
 
+/** Absolute path for a key, refusing anything that escapes the uploads folder. */
+export function localPathFor(storageKey: string) {
+  const full = path.resolve(root, storageKey);
+  if (full !== root && !full.startsWith(root + path.sep)) throw new NotFoundError('File not found');
+  return full;
+}
+
 export const localDiskStorage: StorageDriver = {
+  name: 'local',
+
   async upload({ buffer, fileName, scope }) {
-    const dir = path.join(root, scope);
-    await fs.promises.mkdir(dir, { recursive: true });
-
-    const storageKey = path.join(scope, `${randomUUID()}-${sanitizeFileName(fileName)}`);
-    await fs.promises.writeFile(path.join(root, storageKey), buffer);
-
+    const storageKey = newStorageKey(scope, fileName);
+    const full = localPathFor(storageKey);
+    await fs.promises.mkdir(path.dirname(full), { recursive: true });
+    await fs.promises.writeFile(full, buffer);
     return { storageKey, sizeBytes: buffer.length };
   },
 
-  getFilePath(storageKey: string) {
-    return path.join(root, storageKey);
+  async read(storageKey) {
+    const full = localPathFor(storageKey);
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(full);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new NotFoundError('File not found');
+      throw err;
+    }
+    if (!stat.isFile()) throw new NotFoundError('File not found');
+    return { stream: fs.createReadStream(full), size: stat.size };
   },
 
-  async delete(storageKey: string) {
+  async delete(storageKey) {
     try {
-      await fs.promises.unlink(path.join(root, storageKey));
+      await fs.promises.unlink(localPathFor(storageKey));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && !(err instanceof NotFoundError)) throw err;
+    }
+  },
+
+  async check() {
+    try {
+      await fs.promises.mkdir(root, { recursive: true });
+      await fs.promises.access(root, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
     }
   },
 };

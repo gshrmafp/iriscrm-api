@@ -24,7 +24,7 @@ export async function compOffType() {
 }
 
 export const claimInclude = {
-  employee: { select: { id: true, userId: true, user: { select: { name: true, regionId: true } }, department: { select: { name: true } } } },
+  employee: { select: { id: true, userId: true, alternateManagerId: true, user: { select: { name: true, regionId: true } }, department: { select: { name: true } } } },
 } as const;
 type ClaimRow = Prisma.CompOffClaimGetPayload<{ include: typeof claimInclude }>;
 
@@ -118,6 +118,7 @@ export async function decideClaim(actor: AuthUser, id: string, approve: boolean,
   const next = nextDecision({
     status: claimRow.status,
     managerApproverId: claimRow.managerApproverId,
+    alternateManagerId: claimRow.employee.alternateManagerId,
     actorId: actor.id,
     actorIsHr: await isLeaveHrFor(actor, claimRow.employee.user.regionId),
     requiresHr: type.requiresHrApproval,

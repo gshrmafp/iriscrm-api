@@ -33,14 +33,21 @@ function actor(req: Request) {
  *         application/json:
  *           schema:
  *             type: object
- *             required: [name, email, password, role, regionId, joiningDate]
+ *             required: [email, password, role, regionId, joiningDate]
+ *             description: Send firstName (+ lastName); `name` alone is still accepted from older clients. An account number needs its IFSC and vice versa.
  *             properties:
- *               name: { type: string }
+ *               name: { type: string, description: Legacy full name }
+ *               firstName: { type: string }
+ *               lastName: { type: string, nullable: true }
  *               email: { type: string, format: email }
  *               password: { type: string, minLength: 8, description: Temporary password }
- *               role: { type: string, enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN] }
+ *               role: { type: string, enum: [SUPER_ADMIN, REGIONAL_ADMIN, SALES_MANAGER, SALES_EXECUTIVE, AUDITOR, HR_ADMIN, SITE_TEAM, COORDINATOR, ACCOUNTS] }
  *               regionId: { type: string }
  *               reportingToId: { type: string, nullable: true }
+ *               alternateManagerId: { type: string, nullable: true }
+ *               coordinatorId: { type: string, nullable: true }
+ *               accountsManagerId: { type: string, nullable: true }
+ *               accountStatus: { type: string, enum: [ACTIVE, INACTIVE], description: Login on/off from day one }
  *               designationId: { type: string, nullable: true }
  *               departmentId: { type: string, nullable: true }
  *               employmentType: { type: string, enum: [FULL_TIME, PART_TIME, CONTRACT, INTERN, CONSULTANT] }
@@ -53,6 +60,26 @@ function actor(req: Request) {
  *               personalEmail: { type: string, nullable: true }
  *               dateOfBirth: { type: string, format: date, nullable: true }
  *               gender: { type: string, enum: [MALE, FEMALE, OTHER, UNDISCLOSED], nullable: true }
+ *               maritalStatus: { type: string, enum: [SINGLE, MARRIED, DIVORCED, WIDOWED, UNDISCLOSED], nullable: true }
+ *               shiftId: { type: string, nullable: true, description: Shift assigned from the joining date }
+ *               weeklyOffsOverride: { type: array, items: { type: integer, minimum: 0, maximum: 6 }, description: "0 = Sunday; empty = the shift's weekly offs" }
+ *               groupIds: { type: array, items: { type: string } }
+ *               projectIds: { type: array, items: { type: string } }
+ *               amcContractIds: { type: array, items: { type: string } }
+ *               currentAddress: { type: string, nullable: true }
+ *               currentCity: { type: string, nullable: true }
+ *               currentState: { type: string, nullable: true }
+ *               currentPincode: { type: string, nullable: true }
+ *               permanentAddress: { type: string, nullable: true }
+ *               permanentCity: { type: string, nullable: true }
+ *               permanentState: { type: string, nullable: true }
+ *               permanentPincode: { type: string, nullable: true }
+ *               bankId: { type: string, nullable: true }
+ *               accountHolderName: { type: string, nullable: true }
+ *               bankAccount: { type: string, nullable: true }
+ *               ifsc: { type: string, nullable: true }
+ *               pan: { type: string, nullable: true }
+ *               aadhaar: { type: string, nullable: true }
  *               templateId: { type: string, nullable: true }
  *     responses:
  *       201: { description: Created employee }
